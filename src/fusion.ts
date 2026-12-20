@@ -180,6 +180,13 @@ export class FaceLock {
     }
     const sample=this.patch.read(gray);
     if(!sample){
+      // A detector snapshot alone is not a validated player. Retry at
+      // search cadence without losing an explicit selection.
+      if(anchor){
+        this.patch=this.box=undefined;
+        this.lastDetection=this.lockedAt=-Infinity;
+        return null;
+      }
       this.misses++;
       return null;
     }

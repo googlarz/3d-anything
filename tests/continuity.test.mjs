@@ -481,3 +481,19 @@ test('repeated crowds cannot renew a missing locked player indefinitely',()=>{
   lock.observe([box],2510,g);
   assert.ok(lock.read(g,2520));
 });
+
+test('failed live validation immediately accepts fresh confirmation in the selected region',()=>{
+  const lock=new FaceLock('locked'),g=frame(),blank=new Uint8Array(g.length);
+  lock.choose(.5,.5,0);
+  lock.observe([box],10,g);
+  lock.observe([box],60,g);
+  assert.equal(lock.read(blank,70),null);
+  assert.equal(lock.quality,null);
+  assert.equal(lock.needsDetection,true);
+  lock.observe([{...box,x:.85}],100,g);
+  assert.equal(lock.read(g,110),null);
+  lock.observe([box],140,g);
+  assert.equal(lock.read(g,150),null);
+  lock.observe([box],190,g);
+  assert.ok(lock.read(g,200));
+});
