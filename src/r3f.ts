@@ -18,14 +18,16 @@ export function HeadTracking({enabled=true,width,height,controller,onReady}:Head
   const invalidate=useThree(s=>s.invalidate);
   const pose=useRef<View>({x:0,y:0,z:.6});
   const ready=useRef(onReady);
+  const input=useRef<Controller|null>(null);
   useLayoutEffect(()=>{ready.current=onReady},[onReady]);
   useLayoutEffect(()=>{
     if(!camera.isPerspectiveCamera)throw Error('HeadTracking requires a perspective camera');
     const source=controller??createController(surface);
-    const off=source.subscribe(eye=>{pose.current=eye;invalidate()});
+    input.current=source;
     ready.current?.(source);
     return ()=>{
-      off();if(!controller)source.dispose();
+      input.current=null;
+      if(!controller)source.dispose();
       ready.current?.(null);invalidate();
     };
   },[camera,surface,controller,invalidate]);
@@ -33,8 +35,10 @@ export function HeadTracking({enabled=true,width,height,controller,onReady}:Head
   useLayoutEffect(()=>{
     if(!enabled)return;
     const active=owner.current=cameraOwner(camera);
-    return ()=>{active.restore();owner.current=null};
-  },[camera,enabled]);
+    // Keep capture independent from demand rendering during cutscenes.
+    const off=input.current!.subscribe(eye=>{pose.current=eye;invalidate()});
+    return ()=>{off();active.restore();owner.current=null;invalidate()};
+  },[camera,surface,controller,invalidate,enabled]);
   useFrame(({size})=>{
     if(size.width>0&&size.height>0)
       owner.current?.apply(pose.current,width,height??width*size.height/size.width);

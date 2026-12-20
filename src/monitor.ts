@@ -45,6 +45,9 @@ export class Continuity {
   private first=NaN;
   private longest=0;
   private interruptions=0;
+  private missing=false;
+  private misses=0;
+  get missingRuns(){return this.misses}
   private samples=0;
   private valid=0;
 
@@ -55,6 +58,8 @@ export class Continuity {
       this.first=this.last=time;
     }
     this.samples++;
+    if(!valid&&!this.missing)this.misses++;
+    this.missing=!valid;
     if(valid){
       const gap=time-this.last;
       if(gap>200)this.interruptions++;

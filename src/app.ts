@@ -417,7 +417,7 @@ function frame(time:number){
     const processing=tracking.processingP95Ms, delay=tracking.captureToCallbackP95Ms;
     stats.textContent=fps+' FPS · p95 '+p95+' ms'+
       (session?'\n'+samples+' samples/s · '+(coverage??0)+'% valid\nLongest gap '+gap+' ms':'')+
-      (total?'\nSession '+total.seconds+'s · '+total.validPercent+'% valid\nGaps >200ms '+total.gaps+' · max '+total.longestMs+'ms':'')+
+      (total?'\nSession '+total.seconds+'s · '+total.validPercent+'% valid\nMiss runs '+continuity.missingRuns+' · intervals >200ms '+total.gaps+' · max '+total.longestMs+'ms':'')+
       '\nXYZ cm  '+[pose.x,pose.y,pose.z].map(v=>(v*100).toFixed(1)).join('  ')+
       (session?'\n'+(ui.targetPolicy==='locked'?'Player lock':ui.faceLock?'Face lock':ui.local?'Manual target':provider.value==='mac'?'Apple Vision':'MediaPipe')+
         (tracking.confidence===null?'':' · match '+Math.round(100*tracking.confidence)+'%')+

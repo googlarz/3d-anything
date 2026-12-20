@@ -324,7 +324,7 @@ test('raw detector closes its worker if initialization notification throws',t=>{
   assert.equal(live,0);
 });
 
-for(const delay of [0,150,220])test('4 Hz delivery with '+delay+' ms delay distinguishes silence from capture age',async t=>{
+async function delayedCapture(t,delay,missAt=-1){
   const {start,ui,replace,frames,video}=fixture(t);
   t.mock.timers.enable({apis:['setTimeout']});
   let now=delay;
@@ -337,16 +337,30 @@ for(const delay of [0,150,220])test('4 Hz delivery with '+delay+' ms delay disti
     const face=[];
     for(const i of [33,133,362,263])face[i]={x:i<200?.45:.55,y:.5,z:0};
     export const FaceLandmarker={createFromOptions:()=>({
-      detectForVideo:()=>({faceLandmarks:[face]}),close(){}
+      detectForVideo:(_,time)=>({faceLandmarks:time===${missAt}?[]:[face]}),close(){}
     })};
   `),wasmRoot:'',modelUrl:''};
   await start(camera(),null,assets).pending;
-  const frame=()=>{
+  const frame=(expected='tracking')=>{
     const [id,fn]=frames.entries().next().value;
     frames.delete(id);
     fn(now,{captureTime:now-delay});
-    assert.equal(state.status,'tracking');
+    assert.equal(state.status,expected);
   };
+  return {advance,frame,state};
+}
+
+test('an unmatched frame before a stall cannot postpone the loss deadline',async t=>{
+  const {advance,frame,state}=await delayedCapture(t,0,650);
+  frame();
+  advance(650);frame('recovering');
+  advance(50);assert.equal(state.status,'recovering');
+  advance(1);assert.equal(state.status,'lost');
+  frame();
+});
+
+for(const delay of [0,150,220])test('4 Hz delivery with '+delay+' ms delay distinguishes silence from capture age',async t=>{
+  const {advance,frame,state}=await delayedCapture(t,delay);
   frame();
   advance(250);frame();
   for(let i=0;i<8;i++){
@@ -510,4 +524,39 @@ test('a subscriber can stop on the first frame without resurrecting diagnostics'
   assert.equal(r.state.processingP95Ms,null);
   assert.equal(r.state.captureToCallbackP95Ms,null);
   assert.ok(r.workers.every(w=>w.closed));
+});
+
+import {Motion} from '../dist/motion.js';
+for(const peak of [275,276,301,350,375]){
+  test('camera through calibration at jittery 4 Hz and 3 Hz, peak '+peak,async t=>{
+    const r=await playerRig(t),motion=new Motion(9/16,true);
+    let time=0;
+    for(let i=0;i<60;i++){
+      const dt=i<30?(i%5===4?peak:(1250-peak)/4):1000/3;
+      time+=dt;
+      r.frame(dt);
+      r.jobs.shift()?.();
+      motion.push(r.samples.at(-1),time);
+      if(i===29)assert.ok(motion.ready);
+      if(i===29)motion.reset();
+    }
+    assert.ok(motion.ready);
+    assert.equal(r.state.status,'tracking');
+    assert.equal(r.samples.filter(Boolean).length,58);
+  });
+}
+
+test('rotation clears locked confidence immediately and waits for selection',async t=>{
+  const r=await playerRig(t);
+  r.frame();r.jobs.shift()();r.frame();r.jobs.shift()();r.frame();
+  assert.equal(r.state.status,'tracking');
+  r.rotate();
+  assert.equal(r.state.status,'searching');
+  assert.equal(r.state.confidence,null);
+  assert.equal(r.state.lastSeenMs,null);
+  r.frame();
+  assert.equal(r.jobs.length,0);
+  r.ui.choose(.5,.5);
+  r.frame();r.jobs.shift()();r.frame();r.jobs.shift()();r.frame();
+  assert.equal(r.state.status,'tracking');
 });

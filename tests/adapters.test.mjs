@@ -142,12 +142,16 @@ test('Fiber yields to a cutscene and preserves a host resize across tracked fram
   const resized=camera.projectionMatrix.clone();
   await renderer.advanceFrames(1,1/60);
   await renderer.update(component(false));
+  assert.equal(controller.live,false);
   assert.ok(camera.projectionMatrix.equals(resized));
   camera.position.set(3,4,5);
   await renderer.advanceFrames(2,1/60);
   assert.deepEqual(camera.position.toArray(),[3,4,5]);
+  controller.eye.x=.08;
   await renderer.update(component(true));
+  assert.equal(controller.live,true);
   await renderer.advanceFrames(1,1/60);
+  assert.equal(camera.position.x,.08);
   await renderer.unmount();
   assert.deepEqual(camera.position.toArray(),[3,4,5]);
 });
@@ -201,4 +205,23 @@ test('React parallax follows delayed, replaced and removed roots without restart
   assert.equal(api.ref.current,null);
   await assert.rejects(api.start(),/Attach/);
   await act(()=>root.unmount());
+});
+
+test('DOM cleanup respects newer host translations and rolls back a failed subscription',t=>{
+  const root=dom(t),shared=source();
+  root.innerHTML='<i data-depth="10"></i>';
+  const layer=root.firstChild;
+  for(const repaint of [false,true]){
+    layer.style.translate='1px';
+    const view=enable(root,shared);
+    layer.style.setProperty('translate','27px','important');
+    if(repaint)shared.move(.1);
+    view.dispose();
+    assert.equal(layer.style.translate,'27px');
+    assert.equal(layer.style.getPropertyPriority('translate'),'important');
+  }
+  const dead=createController(root);
+  dead.dispose();
+  assert.throws(()=>enable(root,dead),/disposed/);
+  assert.equal(layer.style.translate,'27px');
 });

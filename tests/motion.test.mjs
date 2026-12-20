@@ -96,13 +96,13 @@ test('moving fallback rejects sparse hits but recovers at both low and high rate
   }
 });
 
-test('stable 4 Hz calibration tolerates timestamp jitter without accepting long stalls',()=>{
-  for(const period of [250,250.1,260,275,276]){
+test('stable 3–4 Hz calibration tolerates timestamp jitter without accepting long stalls',()=>{
+  for(const period of [250,250.1,260,275,276,333,375,376,500]){
     const m=new Motion(9/16,true);
     for(let i=0;i<5;i++)m.push(face,i*period);
     assert.equal(m.ready,false);
     m.push(face,5*period);
-    assert.equal(m.ready,period<=275,'period '+period);
+    assert.equal(m.ready,period<=375,'period '+period);
   }
   const interrupted=new Motion(9/16,true);
   for(let i=0;i<5;i++)interrupted.push(face,i*260);
@@ -202,4 +202,14 @@ test('rapid reversals on a jittery 5 Hz camera do not trigger runaway catch-up',
     const r=stress(5,1.1,50,noise);
     assert.ok(r.rmsMM<44&&r.maxStepMM<6,JSON.stringify(r));
   }
+});
+
+test('3 Hz camera confirms a sustained position change but ignores one spike',()=>{
+  const m=new Motion(9/16,true);
+  for(let i=0;i<8;i++)m.push(face,i*335);
+  const moved={...face,x:.27};
+  m.push(moved,8*335);
+  assert.equal(m.read(8*335).x,0);
+  for(let i=9;i<=15;i++)m.push(moved,i*335);
+  assert.ok(m.read(15*335).x>.08);
 });

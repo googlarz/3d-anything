@@ -129,13 +129,13 @@ retryButton.onclick = () => view.reacquire();
 
 For shared DOM, React, depth and Fiber use `createController(surface, onError, 'locked')`. After the first successful match, locked mode requires explicit reacquisition if the original template expires or the video changes aspect. It disables automatic fallback to manual texture tracking. The standalone Player lock option also lets you click a new target or press R. This tracks visual continuity only. Similar images can match, and the score does not establish identity.
 
-The SDK stops its camera when the document becomes hidden. Start it again explicitly. Calls during startup share the same outcome. For browser capture the second sample callback argument is capture time in milliseconds when available, otherwise callback arrival time. Use the performance.now() time domain for rendering. Duplicate, reversed and over-220 ms old source frames are skipped.
+The SDK stops its camera when the document becomes hidden. Start it again explicitly. Calls during startup share the same outcome. For browser capture the second sample callback argument is capture time in milliseconds when available, otherwise callback arrival time. Use the performance.now() time domain for rendering. Duplicate, reversed and over-220 ms old source frames are skipped. Acquisition tolerates capture intervals up to 375 ms, including 3 Hz video with jitter. The interval between frames and the age of an individual frame at delivery are separate limits.
 
 Depth views use WebGL2 for images of at least 65,536 pixels when available. Choose `renderer: 'cpu'` to avoid an extra graphics context. Read view.renderer to check the active path. Identical offsets skip rendering. Use a dedicated output canvas.
 
 ### Camera ownership and timing (0.3.11)
 
-Handle `AbortError` when cancelling a pending SDK or DOM start. Detach automatic restart listeners before intentionally stopping a stream. In Fiber, set `<HeadTracking enabled={false} ... />` during cutscenes to release the camera pose and projection. This leaves capture running. Call the controller's stop method to turn the webcam off. While enabled, use a dedicated camera or animate its parent. After a resize, update the host projection before the next tracked frame.
+Handle `AbortError` when cancelling a pending SDK or DOM start. Detach automatic restart listeners before intentionally stopping a stream. In Fiber, set `<HeadTracking enabled={false} ... />` during cutscenes to release the camera pose and projection. This leaves capture running but unsubscribes the view from display updates until re-enabled. Call the controller's stop method to turn the webcam off. While enabled, use a dedicated camera or animate its parent. After a resize, update the host projection before the next tracked frame.
 
 The SDK and DOM controller expose `captureToCallbackP95Ms` over the last 120 valid capture timestamps, including late arrivals rejected by tracking. It is null without timestamp support. This excludes detection and rendering. Do not add independent percentiles to estimate end-to-end latency.
 

@@ -1044,7 +1044,10 @@ function cameraOwner(camera) {
 },"./motion.js":function(exports,require){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.DisplayMotion = exports.Motion = void 0;
+exports.DisplayMotion = exports.Motion = exports.maxCaptureInterval = void 0;
+// Acquisition and liveness tolerate 3 Hz with jitter. Prediction and
+// accelerated catch-up keep their own stricter motion gates.
+exports.maxCaptureInterval = 375;
 const home = { x: 0, y: 0, z: 0.60 };
 const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
 const mix = (a, b, t) => a + (b - a) * t;
@@ -1115,7 +1118,7 @@ class Motion {
             return;
         const interval = nowMs - this.latest;
         const priorInterval = this.sampleInterval;
-        if (interval <= 275)
+        if (interval <= exports.maxCaptureInterval)
             this.sampleInterval = interval;
         this.latest = nowMs;
         if (!sample || !(sample.x >= 0 && sample.x <= 1 && sample.y >= 0 && sample.y <= 1 &&
@@ -1144,7 +1147,7 @@ class Motion {
                 // stuck restarting the calibration window on every movement.
                 // Require two usable samples per miss for the moving fallback.
                 // Restart the window on sparse input so old observations expire.
-                if (nowMs - this.seen > 275 || 2 * this.calibrationMisses > this.calibrationHits) {
+                if (nowMs - this.seen > exports.maxCaptureInterval || 2 * this.calibrationMisses > this.calibrationHits) {
                     this.initial = [];
                     this.calibrationMisses = this.calibrationHits = 0;
                 }
@@ -1155,7 +1158,7 @@ class Motion {
                     this.initial.push({ x, y, span, at: nowMs });
             }
             const first = this.candidates[0];
-            if (!first || nowMs - this.seen > (this.continuous ? 275 : 250) ||
+            if (!first || nowMs - this.seen > (this.continuous ? exports.maxCaptureInterval : 250) ||
                 Math.hypot(x - first.x, y - first.y) > 0.025 ||
                 Math.abs(span / first.span - 1) > 0.10) {
                 this.candidates = [];
@@ -1193,7 +1196,7 @@ class Motion {
             if (jump > Math.min(.070, .024 + .0011 * gap) || Math.abs(span / last.span - 1) > .14) {
                 const c = this.candidate;
                 // Accommodate low-rate input without accepting an unbounded stale jump.
-                const windowMs = clamp(priorInterval * 1.25, 200, 300);
+                const windowMs = clamp(priorInterval * 1.25, 200, exports.maxCaptureInterval);
                 if (!c || nowMs - c.at > windowMs || Math.hypot(c.x - x, c.y - y) > .042 || Math.abs(c.span / span - 1) > .12) {
                     this.candidate = { x, y, span, at: nowMs };
                     return;
@@ -1467,6 +1470,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.startBrowser = startBrowser;
 const fusion_js_1 = require("./fusion.js");
 const local_js_1 = require("./local.js");
+const motion_js_1 = require("./motion.js");
 const base = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
 const defaults = {
     moduleUrl: base + '/vision_bundle.mjs',
@@ -1516,11 +1520,12 @@ async function startBrowser(onSample, onError, signal, assets = defaults, ui) {
         freshness = undefined;
         if (stopped || !state || state.lastSeenMs === null)
             return;
-        const now = performance.now(), age = now - previousFrame;
-        if (now >= silenceDeadline)
+        const now = performance.now(), loss = state.lastSeenMs + 701;
+        // A delivered frame with no match cannot extend the last valid pose.
+        if (now >= silenceDeadline || now >= loss)
             state.frame(false, now);
-        if (!stopped && age <= 700) {
-            const next = now < silenceDeadline ? silenceDeadline : previousFrame + 701;
+        if (!stopped && state.lastSeenMs !== null && now < loss) {
+            const next = now < silenceDeadline ? Math.min(silenceDeadline, loss) : loss;
             freshness = setTimeout(checkFreshness, Math.max(1, Math.ceil(next - now)));
         }
     }
@@ -1535,8 +1540,14 @@ async function startBrowser(onSample, onError, signal, assets = defaults, ui) {
         const reconfigure = changed && running && ui?.local;
         const locked = reconfigure && ui?.targetPolicy === 'locked' && face;
         // A host may select a player synchronously inside onAspect.
-        if (locked)
+        if (locked) {
             locked.invalidate(next);
+            clearTimeout(freshness);
+            freshness = undefined;
+            state?.begin('face', restart);
+            if (stopped)
+                return;
+        }
         ui?.onAspect?.(next);
         if (reconfigure && !locked)
             restart();
@@ -1722,7 +1733,7 @@ async function startBrowser(onSample, onError, signal, assets = defaults, ui) {
                 const interval = frameTime - previousFrame;
                 // Delivery silence starts at the accepted callback. Keep the hard
                 // loss deadline anchored to capture, even for delayed streams.
-                silenceDeadline = lastFrame + (interval <= 275 ? Math.max(180, interval * 1.25) : 180);
+                silenceDeadline = lastFrame + (interval <= motion_js_1.maxCaptureInterval ? Math.max(180, interval * 1.25) : 180);
                 previousFrame = frameTime;
                 lastTime = video.currentTime;
                 if (tracker) {
@@ -2878,6 +2889,7 @@ exports.DetectionBudget = exports.FaceLock = void 0;
 exports.cameraReader = cameraReader;
 const denoise_js_1 = require("./denoise.js");
 const local_js_1 = require("./local.js");
+const motion_js_1 = require("./motion.js");
 const worker_data_js_1 = require("./worker-data.js");
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 class FaceLock {
@@ -3040,7 +3052,7 @@ class FaceLock {
         const anchor = this.anchor;
         if (anchor) {
             this.anchor = undefined;
-            if (time - this.lastDetection > 300) {
+            if (time - this.lastDetection > motion_js_1.maxCaptureInterval) {
                 this.anchorFrame = undefined;
                 return null;
             }
@@ -3103,8 +3115,8 @@ class FaceLock {
             this.patch = undefined;
             return null;
         }
-        // Include 4 Hz video with 10% jitter, excluding stalls and missed matches.
-        if (!this.misses && gap > 0 && gap <= 275 && !anchor)
+        // Include regular 3 Hz video with jitter, excluding stalls and missed matches.
+        if (!this.misses && gap > 0 && gap <= motion_js_1.maxCaptureInterval && !anchor)
             this.period += .2 * (gap - this.period);
         this.misses = 0;
         this.choice = undefined;
@@ -3879,7 +3891,7 @@ function frame(time) {
         const processing = tracking.processingP95Ms, delay = tracking.captureToCallbackP95Ms;
         stats.textContent = fps + ' FPS · p95 ' + p95 + ' ms' +
             (session ? '\n' + samples + ' samples/s · ' + (coverage ?? 0) + '% valid\nLongest gap ' + gap + ' ms' : '') +
-            (total ? '\nSession ' + total.seconds + 's · ' + total.validPercent + '% valid\nGaps >200ms ' + total.gaps + ' · max ' + total.longestMs + 'ms' : '') +
+            (total ? '\nSession ' + total.seconds + 's · ' + total.validPercent + '% valid\nMiss runs ' + continuity.missingRuns + ' · intervals >200ms ' + total.gaps + ' · max ' + total.longestMs + 'ms' : '') +
             '\nXYZ cm  ' + [pose.x, pose.y, pose.z].map(v => (v * 100).toFixed(1)).join('  ') +
             (session ? '\n' + (ui.targetPolicy === 'locked' ? 'Player lock' : ui.faceLock ? 'Face lock' : ui.local ? 'Manual target' : provider.value === 'mac' ? 'Apple Vision' : 'MediaPipe') +
                 (tracking.confidence === null ? '' : ' · match ' + Math.round(100 * tracking.confidence) + '%') +
@@ -3953,6 +3965,9 @@ class Continuity {
     first = NaN;
     longest = 0;
     interruptions = 0;
+    missing = false;
+    misses = 0;
+    get missingRuns() { return this.misses; }
     samples = 0;
     valid = 0;
     sample(time, valid) {
@@ -3964,6 +3979,9 @@ class Continuity {
             this.first = this.last = time;
         }
         this.samples++;
+        if (!valid && !this.missing)
+            this.misses++;
+        this.missing = !valid;
         if (valid) {
             const gap = time - this.last;
             if (gap > 200)

@@ -99,13 +99,23 @@ export function createController(surface:HTMLElement, onError?:(error:Error)=>vo
 
 export function enable(root:HTMLElement=document.body, shared?:Controller){
   const controller=shared??createController(root);
-  const layers=new Map<HTMLElement,{depth:number;translate:string;priority:string}>();
+  const layers=new Map<HTMLElement,{depth:number;translate:string;priority:string;painted?:string}>();
   function paint({x,y}:View){
-    for(const [el,{depth}] of layers)
-      el.style.translate=(-x*depth)+'px '+(y*depth)+'px';
+    for(const [el,state] of layers){
+      const style=el.style;
+      if(state.painted!==undefined&&(style.translate!==state.painted||style.getPropertyPriority('translate'))){
+        state.translate=style.translate;
+        state.priority=style.getPropertyPriority('translate');
+      }
+      style.translate=(-x*state.depth)+'px '+(y*state.depth)+'px';
+      state.painted=style.translate;
+    }
   }
   function restore(){
-    for(const [el,state] of layers)el.style.setProperty('translate',state.translate,state.priority);
+    for(const [el,state] of layers){
+      if(el.style.translate===state.painted&&!el.style.getPropertyPriority('translate'))
+        el.style.setProperty('translate',state.translate,state.priority);
+    }
     layers.clear();
   }
   function refresh(){
@@ -117,10 +127,17 @@ export function enable(root:HTMLElement=document.body, shared?:Controller){
     }
     paint(controller.eye);
   }
-  refresh();
-  const off=controller.subscribe(paint);
   const observer=new MutationObserver(refresh);
-  observer.observe(root,{childList:true,subtree:true,attributes:true,attributeFilter:['data-depth']});
+  let off:(()=>void)|undefined;
+  try{
+    refresh();
+    off=controller.subscribe(paint);
+    observer.observe(root,{childList:true,subtree:true,attributes:true,attributeFilter:['data-depth']});
+  }catch(error){
+    observer.disconnect();off?.();restore();
+    if(!shared)controller.dispose();
+    throw error;
+  }
   return {controller,refresh,start:controller.start,stop:controller.stop,recenter:controller.recenter,reacquire:controller.reacquire,
-    dispose(){observer.disconnect();off();restore();if(!shared)controller.dispose()}};
+    dispose(){observer.disconnect();off?.();restore();if(!shared)controller.dispose()}};
 }

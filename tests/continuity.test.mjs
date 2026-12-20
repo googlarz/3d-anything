@@ -504,3 +504,13 @@ test('60 Hz motion reduces lag while bounding prediction error and stationary ji
   assert.ok(fast.lagMs<=39&&fast.rmseMM<1.5&&fast.roughnessMM<.85);
   assert.ok(run(true,60,0,.0007,1.15).roughnessMM<=.005);
 });
+
+test('regular 4 Hz video has long intervals but no missing runs',()=>{
+  const metrics=new Continuity();
+  metrics.sample(0,false);
+  for(let i=1;i<=120;i++)metrics.sample(i*250,true);
+  assert.equal(metrics.summary(30000).gaps,119);
+  assert.equal(metrics.missingRuns,0);
+  for(const [i,valid] of [false,false,true,false].entries())metrics.sample(30250+i*250,valid);
+  assert.equal(metrics.missingRuns,2);
+});

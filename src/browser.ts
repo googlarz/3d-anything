@@ -1,7 +1,7 @@
 import type {TrackingController} from './tracking.js';
 import {cameraReader,type TargetPolicy} from './fusion.js';
 import {localReader} from './local.js';
-import type { Sample } from './motion.js';
+import { maxCaptureInterval,type Sample } from './motion.js';
 
 export interface BrowserAssets {
   moduleUrl: string;
@@ -78,10 +78,11 @@ export async function startBrowser(
   function checkFreshness(){
     freshness=undefined;
     if(stopped||!state||state.lastSeenMs===null)return;
-    const now=performance.now(),age=now-previousFrame;
-    if(now>=silenceDeadline)state.frame(false,now);
-    if(!stopped&&age<=700){
-      const next=now<silenceDeadline?silenceDeadline:previousFrame+701;
+    const now=performance.now(),loss=state.lastSeenMs+701;
+    // A delivered frame with no match cannot extend the last valid pose.
+    if(now>=silenceDeadline||now>=loss)state.frame(false,now);
+    if(!stopped&&state.lastSeenMs!==null&&now<loss){
+      const next=now<silenceDeadline?Math.min(silenceDeadline,loss):loss;
       freshness=setTimeout(checkFreshness,Math.max(1,Math.ceil(next-now)));
     }
   }
@@ -94,7 +95,13 @@ export async function startBrowser(
     const reconfigure=changed&&running&&ui?.local;
     const locked=reconfigure&&ui?.targetPolicy==='locked'&&face;
     // A host may select a player synchronously inside onAspect.
-    if(locked)locked.invalidate(next);
+    if(locked){
+      locked.invalidate(next);
+      clearTimeout(freshness);
+      freshness=undefined;
+      state?.begin('face',restart);
+      if(stopped)return;
+    }
     ui?.onAspect?.(next);
     if(reconfigure&&!locked)restart();
   }
@@ -243,7 +250,7 @@ export async function startBrowser(
         const interval=frameTime-previousFrame;
         // Delivery silence starts at the accepted callback. Keep the hard
         // loss deadline anchored to capture, even for delayed streams.
-        silenceDeadline=lastFrame+(interval<=275?Math.max(180,interval*1.25):180);
+        silenceDeadline=lastFrame+(interval<=maxCaptureInterval?Math.max(180,interval*1.25):180);
         previousFrame=frameTime;
         lastTime = video.currentTime;
         if(tracker){

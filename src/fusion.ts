@@ -1,6 +1,6 @@
 import {denoise,liftShadows} from './denoise.js';
 import {Patch} from './local.js';
-import type {Sample} from './motion.js';
+import {maxCaptureInterval,type Sample} from './motion.js';
 import {detectorCode} from './worker-data.js';
 
 export interface Box {x:number;y:number;size:number}
@@ -150,7 +150,7 @@ export class FaceLock {
     const anchor=this.anchor;
     if(anchor){
       this.anchor=undefined;
-      if(time-this.lastDetection>300){this.anchorFrame=undefined;return null}
+      if(time-this.lastDetection>maxCaptureInterval){this.anchorFrame=undefined;return null}
       // Seed from the frame the detector saw, then validate against live
       // pixels. It is the only low-resolution snapshot retained in flight.
       const cx=clamp(Math.round(anchor.x*160),16,142);
@@ -208,8 +208,8 @@ export class FaceLock {
       this.patch=undefined;
       return null;
     }
-    // Include 4 Hz video with 10% jitter, excluding stalls and missed matches.
-    if(!this.misses&&gap>0&&gap<=275&&!anchor)this.period+=.2*(gap-this.period);
+    // Include regular 3 Hz video with jitter, excluding stalls and missed matches.
+    if(!this.misses&&gap>0&&gap<=maxCaptureInterval&&!anchor)this.period+=.2*(gap-this.period);
     this.misses=0;
     this.choice=undefined;
     this.acquired=true;
