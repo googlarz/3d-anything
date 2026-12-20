@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#090d13">
+  <title>3D Anything · Spatial playground</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" class="icons" aria-hidden="true">
+  <symbol id="cameraIcon" viewBox="0 0 24 24"><rect x="2" y="5" width="14" height="14" rx="3"/><path d="m16 10 6-4v12l-6-4"/></symbol>
+  <symbol id="focusIcon" viewBox="0 0 24 24"><path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="uploadIcon" viewBox="0 0 24 24"><path d="M4 16v4h16v-4M12 16V4m-5 5 5-5 5 5"/></symbol>
+  <symbol id="metricsIcon" viewBox="0 0 24 24"><path d="M2 12h5l3-8 4 16 3-8h5"/></symbol>
+  <symbol id="settingsIcon" viewBox="0 0 24 24"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></symbol>
+  <symbol id="fullIcon" viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6"/></symbol>
+  <symbol id="orbitIcon" viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="10" ry="5" transform="rotate(-35 12 12)"/><circle cx="12" cy="12" r="2"/></symbol>
+  <symbol id="arrowIcon" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+</svg>
+<header>
+  <strong><svg class="logo" viewBox="0 0 36 36"><path d="M18 2 33 10v16L18 34 3 26V10Z M3 10l15 8 15-8M18 18v16M10.5 14l15-8M10.5 14v8l7.5 4"/></svg>3D Anything</strong>
+  <span class="subtitle">Spatial playground</span>
+  <div class="tools">
+    <input id="file" hidden type="file" accept=".glb,model/gltf-binary">
+    <button id="load" title="Open a local static GLB file"><svg><use href="#uploadIcon"/></svg>Open GLB</button>
+    <button id="debug" class="icon" aria-label="Metrics" title="Metrics (M)" aria-pressed="false"><svg><use href="#metricsIcon"/></svg></button>
+    <button id="full" class="icon" aria-label="Fullscreen" title="Fullscreen (F)"><svg><use href="#fullIcon"/></svg></button>
+  </div>
+</header>
+<main>
+<section id="stage" aria-label="Spatial viewport">
+  <canvas tabindex="0" aria-label="Interactive spatial scene. Move the pointer or drag. Use arrow keys to change scenes."></canvas>
+  <div class="tag"><i></i><span id="status">Automatic motion</span></div>
+  <div id="preview" hidden><video id="feed" muted playsinline></video><span id="guide"></span></div>
+  <aside id="stats" hidden></aside>
+  <div class="title"><small id="number">01 / 05</small><h1 id="name">The Portal</h1></div>
+  <button id="leave" class="icon" aria-label="Exit fullscreen"><svg><use href="#fullIcon"/></svg></button><div class="arrows">
+    <button class="icon" id="prev" title="Previous scene (←)" aria-label="Previous scene"><svg><use href="#arrowIcon"/></svg></button>
+    <button class="icon" id="next" title="Next scene (→)" aria-label="Next scene"><svg><use href="#arrowIcon"/></svg></button>
+  </div>
+  <div id="drop" hidden>Drop your GLB here</div>
+  <div id="error" hidden role="alert"></div>
+  <noscript>Download this HTML and open it directly in a browser with JavaScript enabled.</noscript>
+</section>
+<nav aria-label="Scene">
+  <button aria-pressed="true" title="1 · The Portal"><img src="/thumb0.jpg" alt="">Portal</button>
+  <button aria-pressed="false" title="2 · Afterglow"><img src="/thumb1.jpg" alt="">Afterglow</button>
+  <button aria-pressed="false" title="3 · Facet"><img src="/thumb2.jpg" alt="">Facet</button>
+  <button aria-pressed="false" title="4 · Moonrise"><img src="/thumb3.jpg" alt="">Moonrise</button>
+  <button aria-pressed="false" title="5 · Orbit"><img src="/thumb4.jpg" alt="">Orbit</button>
+  <button id="custom" hidden aria-pressed="false" title="6 · Imported model"><svg><use href="#uploadIcon"/></svg>My model</button>
+</nav>
+<section class="panel" aria-label="Motion controls">
+  <div class="controls">
+    <button id="start"><svg><use href="#cameraIcon"/></svg><span id="startLabel">Start camera</span></button>
+    <button id="auto" aria-pressed="true" title="Toggle automatic movement (Space)"><svg><use href="#orbitIcon"/></svg>Auto</button>
+    <button id="reset" title="Recenter (R)"><svg><use href="#focusIcon"/></svg>Recenter</button>
+  </div>
+  <div class="tuning">
+    <label>Parallax <input type="range" id="gain" min="0" max="1.6" step=".05" value="1"><output for="gain">100%</output></label>
+    <button id="settings" aria-controls="details" aria-expanded="false"><svg><use href="#settingsIcon"/></svg>Settings</button>
+  </div>
+</section>
+<section class="details" id="details" hidden>
+  <label>Camera source<select id="provider"><option value="mac">Apple Vision · offline</option><option value="face">Face lock · offline</option><option value="local">Manual target · offline</option><option value="web">MediaPipe · web</option></select></label>
+  <label>Motion<select id="smoothing"><option value=".65">Fast</option><option value="1.15" selected>Smooth</option><option value="1.55">Steady</option></select></label>
+  <label id="zoomLabel"><input id="depth" type="checkbox">Track depth</label>
+  <label id="previewLabel"><input id="showPreview" type="checkbox" checked>Show preview</label>
+  <button id="tour" aria-pressed="false">Play all scenes</button>
+  <button id="clear" hidden>Remove model</button>
+</section>
+<footer><span id="hint" role="status">Move your pointer or drag to explore. Scroll to move closer.</span><span>v0.3.0</span></footer>
+</main><script type="module" src="/dist/app.js"></script>
+</body></html>

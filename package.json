@@ -1,0 +1,65 @@
+{
+  "name": "3d-anything",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": "./dist/index.js",
+    "./core": "./dist/core.js",
+    "./element": "./dist/element.js",
+    "./glb": "./dist/glb.js",
+    "./viewer": "./dist/3d-anything.min.js",
+    "./react": "./dist/react.js",
+    "./r3f": "./dist/r3f.js",
+    "./dom": "./dist/dom.js",
+    "./depth": "./dist/depth.js"
+  },
+  "files": [
+    "dist/*.js",
+    "README.md",
+    "LICENSE",
+    "ELEMENT.md",
+    "BROWSER.md",
+    "THIRD_PARTY_NOTICES",
+    "INTEGRATIONS.md",
+    "dist/*.d.ts"
+  ],
+  "scripts": {
+    "build": "tsc && node bundle.mjs",
+    "test": "npm run build && node --test tests/*.test.mjs",
+    "start": "npm run build && node server.mjs",
+    "native": "sh native/build.sh && npm start",
+    "bench": "npm run build && node scripts/motion-bench.mjs",
+    "build:packages": "npm run build && node scripts/packages.mjs"
+  },
+  "devDependencies": {
+    "@react-three/fiber": "^9.8.2",
+    "@react-three/test-renderer": "^9.1.1",
+    "@types/react": "^19.3.4",
+    "@types/three": "^0.180.0",
+    "@webgpu/types": "^0.1.74",
+    "esbuild": "^0.28.2",
+    "jsdom": "^26.1.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "three": "^0.180.0",
+    "typescript": "5.9.3"
+  },
+  "peerDependencies": {
+    "@react-three/fiber": "^9",
+    "react": "^19",
+    "three": ">=0.180.0"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    },
+    "three": {
+      "optional": true
+    },
+    "@react-three/fiber": {
+      "optional": true
+    }
+  }
+}

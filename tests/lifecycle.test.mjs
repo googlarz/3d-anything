@@ -1,0 +1,181 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {setImmediate as flush} from 'node:timers/promises';
+import {startBrowser} from '../dist/browser.js';
+
+function camera() {
+  const track = Object.assign(new EventTarget(), {
+    stops: 0,
+    stop() { this.stops++; },
+  });
+  return {track, getTracks: () => [track]};
+}
+
+function fixture(t) {
+  function replace(name, value) {
+    const old = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, {configurable: true, value});
+    t.after(() => old ? Object.defineProperty(globalThis, name, old) : delete globalThis[name]);
+  }
+  const permissions = [], plays = [], notices = [], errors = [], samples = [];
+  const frames = new Map();
+  let nextFrame = 0;
+  replace('navigator', {mediaDevices: {getUserMedia: () => permissions.shift()}});
+  replace('document', {baseURI: 'https://example.test/', createElement: () => ({getContext: () => ({})})});
+  const video = {
+    srcObject: null,
+    readyState: 2,
+    pause() {},
+    play: () => plays.shift(),
+    requestVideoFrameCallback(fn) {
+      frames.set(nextFrame, fn);
+      return nextFrame++;
+    },
+    cancelVideoFrameCallback(id) { frames.delete(id); },
+  };
+  const ui = {video, local: true, notify: text => notices.push(text)};
+  function start(grant, playback, assets) {
+    const ctl = new AbortController();
+    permissions.push(grant);
+    if (playback) plays.push(playback);
+    ui.local = !assets;
+    const pending = startBrowser(s => samples.push(s), e => errors.push(e), ctl.signal, assets, ui);
+    const abort = () => ctl.abort();
+    t.after(abort);
+    return {pending, abort};
+  }
+  return {start, ui, video, notices, errors, samples, frames, replace};
+}
+
+test('repeated aborted permission prompts settle before the browser answers, even in reverse order', async t => {
+  const {start, ui, video, notices, errors, frames} = fixture(t);
+  const grants = Array.from({length: 20}, () => Promise.withResolvers());
+  for (const grant of grants) {
+    const old = start(grant.promise);
+    old.abort();
+    await old.pending;
+  }
+  const current = camera();
+  const live = start(current);
+  await live.pending;
+  const reset = ui.reset;
+  const count = notices.length;
+  for (const [i, grant] of grants.reverse().entries()) {
+    const late = camera();
+    if (i % 2) grant.reject(new DOMException('Denied', 'NotAllowedError'));
+    else grant.resolve(late);
+    await flush();
+    assert.equal(late.track.stops, i % 2 ? 0 : 1);
+    assert.equal(video.srcObject, current);
+    assert.equal(ui.reset, reset);
+  }
+  assert.equal(notices.length, count);
+  assert.deepEqual(errors, []);
+  assert.equal(frames.size, 1);
+  live.abort();
+  assert.equal(frames.size, 0);
+  assert.equal(current.track.stops, 1);
+});
+
+test('permission timeout warns once and releases a late grant', async t => {
+  t.mock.timers.enable({apis: ['setTimeout']});
+  const {start, notices, video, errors} = fixture(t);
+  const permission = Promise.withResolvers();
+  const old = start(permission.promise);
+  t.mock.timers.tick(7000);
+  assert.match(notices.at(-1), /No prompt/);
+  t.mock.timers.tick(53000);
+  await assert.rejects(old.pending, /permission timed out/);
+  const late = camera();
+  permission.resolve(late);
+  await flush();
+  assert.equal(late.track.stops, 1);
+  assert.equal(video.srcObject, null);
+  assert.deepEqual(errors, []);
+});
+
+for (const reason of ['abort', 'timeout', 'disconnect']) {
+  test('stalled playback: ' + reason + ' settles once and a late rejection preserves the new preview', async t => {
+    t.mock.timers.enable({apis: ['setTimeout']});
+    const {start, ui, video, errors, notices} = fixture(t);
+    const original = camera(), current = camera();
+    const play = Promise.withResolvers();
+    const old = start(original, play.promise);
+    await flush();
+    assert.equal(video.srcObject, original);
+    t.mock.timers.tick(7000);
+    assert.ok(!notices.some(text => text.includes('No prompt')));
+    if (reason === 'abort') {
+      old.abort();
+      await old.pending;
+    } else {
+      if (reason === 'timeout') t.mock.timers.tick(5000);
+      else original.track.dispatchEvent(new Event('ended'));
+      await assert.rejects(old.pending, reason === 'timeout' ? /playback timed out/ : /disconnected/);
+    }
+    assert.equal(original.track.stops, 1);
+    assert.equal(video.srcObject, null);
+    await start(current).pending;
+    const reset = ui.reset;
+    play.reject(new DOMException('Interrupted', 'AbortError'));
+    await flush();
+    assert.equal(ui.reset, reset);
+    assert.equal(video.srcObject, current);
+    assert.equal(current.track.stops, 0);
+    assert.deepEqual(errors, []);
+  });
+}
+
+test('late model is closed after timeout without clearing a newer session', async t => {
+  t.mock.timers.enable({apis: ['setTimeout']});
+  const {start, ui, video, errors, replace} = fixture(t);
+  const create = Promise.withResolvers(), model = Promise.withResolvers();
+  replace('createTestModel', () => { create.resolve(); return model.promise; });
+  const assets = {moduleUrl: 'data:text/javascript,' + encodeURIComponent(`
+    export const FilesetResolver = {forVisionTasks: () => ({})};
+    export const FaceLandmarker = {createFromOptions: globalThis.createTestModel};
+  `), wasmRoot: '', modelUrl: ''};
+  const original = camera(), current = camera();
+  const old = start(original, null, assets);
+  await create.promise;
+  t.mock.timers.tick(18000);
+  await assert.rejects(old.pending, /Model download timed out/);
+  assert.equal(original.track.stops, 1);
+  await start(current).pending;
+  const reset = ui.reset;
+  let closed = 0;
+  model.resolve({close() { closed++; }});
+  await flush();
+  assert.equal(closed, 1);
+  assert.equal(ui.reset, reset);
+  assert.equal(video.srcObject, current);
+  assert.deepEqual(errors, []);
+});
+
+test('aborting in a UI notification cannot revive the reset action or a cancelled frame', async t => {
+  const {start, ui, video, frames, errors} = fixture(t);
+  const stream = camera();
+  ui.notify = text => { if (text.includes('Center your face')) capture.abort(); };
+  const capture = start(stream);
+  await capture.pending;
+  assert.equal(stream.track.stops, 1);
+  assert.equal(video.srcObject, null);
+  assert.equal(ui.reset, undefined);
+  assert.equal(frames.size, 0);
+  assert.deepEqual(errors, []);
+});
+
+test('after play resolves, a stalled camera releases its track and reports an error',async t=>{
+  const {start,errors,replace,frames}=fixture(t);
+  t.mock.timers.enable({apis:['setTimeout']});
+  let now=0;
+  replace('performance',{now:()=>now});
+  const stream=camera();
+  const s=start(stream);
+  await s.pending;
+  now=5100;
+  t.mock.timers.tick(5000);
+  assert.match(errors[0].message,/stopped delivering/);
+  assert.equal(frames.size,0);
+  assert.equal(stream.track.stops,1);
+});

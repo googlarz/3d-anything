@@ -1,0 +1,32 @@
+import {readFileSync,writeFileSync} from 'node:fs';
+import ts from 'typescript';
+const read=p=>readFileSync(p,'utf8');
+function link(ids,main){
+  const modules=ids.map(id=>{
+    const code=ts.transpileModule(read('dist/'+id+'.js'),{compilerOptions:{
+      module:ts.ModuleKind.Node16,target:ts.ScriptTarget.ES2022
+    },fileName:id+'.cts'}).outputText;
+    return JSON.stringify('./'+id+'.js')+':function(exports,require){\n'+code+'\n}';
+  });
+  const js='(()=>{const modules={'+modules.join(',')+'};const cache={};function load(id){if(!cache[id]){cache[id]={};modules[id](cache[id],load)}return cache[id]}'+main+'})();';
+  new Function(js);
+  return js;
+}
+const worker=link(['faces','cascade','denoise'],`
+  const {TiltAwareFaces}=load('./faces.js');
+  const detector=new TiltAwareFaces();
+  const {denoise}=load('./denoise.js');
+  let gray=new Uint8Array(256*144),clean=new Uint8Array(gray.length);
+  self.onmessage=({data:{pixels,time,w,h}})=>{
+    if(gray.length!==w*h){gray=new Uint8Array(w*h);clean=new Uint8Array(w*h)}
+    for(let i=0;i<gray.length;i++)gray[i]=(pixels[4*i]+2*pixels[4*i+1]+pixels[4*i+2])/4;
+    self.postMessage({faces:detector.detect(denoise(gray,w,h,clean),w,h),time});
+  };`);
+writeFileSync('dist/worker-data.js','export const detectorCode='+JSON.stringify(worker)+';\n');
+const shared=['render','scenes','index','core','motion','browser','sdk','local','glb','element','fusion','worker-data','denoise'];
+const js=link([...shared,'app','monitor'],'load("./app.js")');
+writeFileSync('dist/3d-anything.min.js',link(shared,'load("./element.js").defineThreeDAnything()'));
+writeFileSync('3D-Anything.html',read('public/index.html')
+  .replace(/src="\/(thumb[0-4]\.jpg)"/g,(_,name)=>'src="data:image/jpeg;base64,'+readFileSync('public/'+name).toString('base64')+'"')
+  .replace('<link rel="stylesheet" href="/style.css">',()=>'<style>'+read('public/style.css')+'</style>')
+  .replace('<script type="module" src="/dist/app.js"></script>',()=>'<script>'+js.replaceAll('</script','<\\/script')+'</script>'));

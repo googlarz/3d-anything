@@ -1,0 +1,91 @@
+import {applyThreeCamera, type ThreeCamera} from './core.js';
+import {Motion,DisplayMotion,type Sample} from './motion.js';
+import {startBrowser,type BrowserAssets} from './browser.js';
+
+interface Camera extends ThreeCamera {
+  position: ThreeCamera['position'] & {x:number;y:number;z:number};
+  quaternion: ThreeCamera['quaternion'] & {x:number;y:number;z:number;w:number;set(x:number,y:number,z:number,w:number):void};
+  projectionMatrix: ThreeCamera['projectionMatrix'] & {elements:ArrayLike<number>};
+  projectionMatrixInverse: ThreeCamera['projectionMatrixInverse'] & {elements:ArrayLike<number>};
+}
+
+export interface SpatialOptions {
+  camera: Camera;
+  /** Physical viewport in metres, centred at the origin. */
+  width:number;
+  height:number;
+  assets?:BrowserAssets;
+  tracking?:'face'|'manual'|'mediapipe';
+  /** Enable approximate distance from face size for offline tracking. */
+  trackDepth?:boolean;
+  smoothing?:'fast'|'smooth'|'steady';
+  onStatus?:(message:string)=>void;
+  frameAspect?:number;
+  onError?:(error:Error)=>void;
+}
+
+/** One controller per camera. Call update immediately before the host renders. */
+export function spatialize(options:SpatialOptions){
+  const {camera}=options;
+  let motion=new Motion(options.frameAspect,true);
+  let display=new DisplayMotion();
+  const smooth={fast:.65,smooth:1.15,steady:1.55};
+  const p={...camera.position}, q=camera.quaternion;
+  const rotation=[q.x,q.y,q.z,q.w] as const;
+  const matrix=Float32Array.from(camera.projectionMatrix.elements);
+  const inverse=Float32Array.from(camera.projectionMatrixInverse.elements);
+  let stream:AbortController|undefined,disposed=false;
+  function check(){if(disposed)throw Error('Controller disposed')}
+  function stop(){
+    stream?.abort();
+    stream=undefined;
+    display=new DisplayMotion();
+    motion=new Motion(options.frameAspect,true);
+  }
+  return {
+    get ready(){return motion.ready},
+    async start(){
+      check();
+      if(stream)return;
+      const session=stream=new AbortController();
+      try{
+        const video=document.createElement('video');
+        const mode=options.tracking??(options.assets?'mediapipe':typeof Worker==='undefined'?'manual':'face');
+        motion.reset();
+        video.onloadedmetadata=()=>{
+          if(stream===session && video.videoWidth && video.videoHeight)
+            motion=new Motion(options.frameAspect??video.videoHeight/video.videoWidth,true);
+        };
+        await startBrowser(sample=>{
+          const fixedDepth=mode!=='mediapipe' && !options.trackDepth;
+          motion.push(sample && fixedDepth?{...sample,span:.115}:sample,performance.now());
+        },err=>{
+          if(stream===session){stop();options.onError?.(err)}
+        },session.signal,options.assets,{
+          video,local:mode!=='mediapipe',faceLock:mode==='face',
+          notify:message=>options.onStatus?.(message)
+        });
+      }catch(e){if(stream===session)stop();throw e}
+    },
+    push(sample:Sample|null,now=performance.now()){check();motion.push(sample,now)},
+    update(now=performance.now()){
+      check();
+      const goal=motion.read(now);
+      const eye=stream?display.step(goal,now,smooth[options.smoothing??'smooth']):goal;
+      applyThreeCamera(camera,eye,options.width,options.height);
+      return eye;
+    },
+    recalibrate(){check();motion.reset()},
+    stop,
+    dispose(){
+      if(disposed)return;
+      stop();
+      disposed=true;
+      camera.position.set(p.x,p.y,p.z);
+      q.set(...rotation);
+      camera.updateMatrixWorld(true);
+      camera.projectionMatrix.fromArray(matrix);
+      camera.projectionMatrixInverse.fromArray(inverse);
+    }
+  };
+}

@@ -1,0 +1,54 @@
+# 3D Anything 0.3.0
+
+[Integration examples](INTEGRATIONS.md) · [Download standalone demo](https://github.com/googlarz/3d-anything/releases/download/v0.3.0/3D-Anything.html)
+
+A single-viewer head-coupled perspective prototype. Move sideways to reveal surfaces behind an occluder. Objects on the physical screen plane stay fixed. Both eyes see the same image.
+
+## Try it
+
+**Offline web demo** — download `3D-Anything.html` and open it directly in a modern desktop browser with WebGL 2 and local camera support. Use a separate window if an embedded preview blocks permission. Choose **Start camera**, allow video and face the centre briefly. Move sideways about 10 cm. Select **Recenter** after moving your chair. The default **Face lock** runs locally in a worker. It needs permission to start a blob worker. If unavailable, choose **Manual target** and centre yourself before calibration. The demo releases the camera when hidden or stopped.
+
+**Motion** — start with **Smooth**. Choose **Steady** for extra damping or **Fast** for quicker response. Leave **Track depth** off for a stable distance. Click a face in the mirrored preview to select a viewer. The tracker matches regions of the image and can switch viewers after a full occlusion. It briefly holds the last pose through missing samples, then eases home. This does not imply continuous detection. Press M for frame rate, frame interval p95, valid sample rate and longest gap in each reporting window. These describe frame delivery and sample availability, not sensor latency or identity.
+
+**Explore** — move the pointer or drag on touchscreens. Use 1–5 or the arrow keys to browse scenes, R to recenter and F for fullscreen. Open `examples/Aurora.glb` to try an imported model. Drag to rotate and scroll to zoom. See [embedding and model support](ELEMENT.md).
+
+**Mac** — open 3D-Anything.command in Finder or run `sh native/window.sh` for the Apple Vision bridge. This needs Xcode Command Line Tools on first run. For a standalone SceneKit app, run `npm ci`, then `sh native/demo.sh` and open 3D-Anything.app. This local build is ad hoc signed.
+
+**Development server** — with Node 22+ run `npm ci`, then `npm start` and open http://127.0.0.1:4173. On Mac, `npm run native` also builds a tracker for this loopback server. See [browser setup](BROWSER.md) for the optional MediaPipe provider. Use the server only for local development.
+
+## Use in a Three.js project
+
+Run `npm run build` then `npm pack`. Install the resulting local tarball in the consuming project. No registry release is required. The host provides its own Three.js PerspectiveCamera with standard WebGL depth. Use a dedicated camera with unit scale. Place the screen centre at the origin and use metres. Positive Z points toward the viewer. Keep the scene near or behind Z=0.
+
+```ts
+import { spatialize } from '3d-anything';
+
+const view = spatialize({ camera, width: 0.32, height: 0.18, onError: console.error });
+startButton.onclick = () => view.start().catch(console.error);
+stopButton.onclick = () => view.stop();
+renderer.setAnimationLoop(() => {
+  view.update();
+  renderer.render(scene, camera);
+});
+// When unmounting, stop your render loop and call view.dispose().
+```
+
+Camera tracking defaults to offline face lock when workers are available. Set `tracking` to `'face'`, `'manual'` or `'mediapipe'`. Providing custom `assets` selects MediaPipe if tracking is unspecified. The camera accepts `smoothing` values `'fast'`, `'smooth'` (default) or `'steady'`. Set `trackDepth: true` to estimate offline depth. Use `onStatus` for setup hints.
+
+Pass the displayed canvas dimensions in metres. Update the options object's width and height after resize. Run update after any controls or projection changes. An existing camera framing will change. Dispose restores the initial pose and matrices. The SDK takes no ownership of your renderer or its animation loop.
+
+For custom input, omit start() and feed view.push({x,y,span,yaw}, performance.now()) using unmirrored normalized image coordinates, eye distance as a fraction of image width and yaw in radians. Set frameAspect to frame height divided by width. Use push(null) on loss. For directly measured positions use applyThreeCamera or project from 3d-anything/core. Project returns a column-major matrix, with view translation by the negative eye position applied separately.
+
+## Scope and verification
+
+- The demo uses WebGL 2 and generated meshes. Three integration is structurally typed and tested against a camera double.
+- Motion estimates distance relative to 60 cm and assumes a 63 mm eye span. The demo uses a nominal viewport. It does not measure monitor size, window offset or camera intrinsics. No multi-viewer support.
+- Apple Vision processes frames on the Mac. Only numeric samples or null enter the web view. The optional local server sends these over loopback. In offline Face lock mode, a worker runs the face detector and the main thread matches small patches between detections. Neither path records video or requests audio.
+- Run `npm test` to compile, regenerate the standalone file and run synthetic tests. On macOS run `sh native/window.sh --build-only`, then `native/.build/tracker --self-test` and `native/.build/window --self-test`.
+- Hardware checklist: verify direction on all three axes, a stationary observer, face loss and recovery, camera light after stop, tab hiding, repeated starts, low light and a second observer. Measure actual end-to-end delay with high-speed video. FPS alone cannot establish latency.
+- Live performance, browser compatibility, real Three.js scenes and camera permissions still require device verification. The custom element works without React. No dedicated React bindings are included.
+
+
+Run `npm run bench` to compare filters with generated 15–60 Hz measurements and 60 Hz presentation. Lag is the best-fit phase delay on a sinusoid. Roughness is RMS second difference in millimetres. Neither result measures the webcam or GPU. Run `node scripts/soak.mjs 60` after building for a one-minute generated patch test. Run `node scripts/worker-soak.mjs 60` to exercise the actual detector bundle on a Node worker with a procedural face and periodic occlusion. Its miss count includes initial acquisition and returns.
+
+The framework is MIT licensed. The embedded OpenCV cascade has its own terms in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES).

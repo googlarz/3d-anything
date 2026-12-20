@@ -1,0 +1,65 @@
+import {createController,type Controller,type View} from './dom.js';
+
+type Source=HTMLImageElement|HTMLCanvasElement|ImageBitmap;
+export interface DepthOptions{
+  image:Source;
+  depth:Source;
+  controller?:Controller;
+  /** Maximum displacement as a fraction of image width. Default 3%. */
+  strength?:number;
+  invert?:boolean;
+  maxWidth?:number;
+}
+
+function size(source:Source){
+  const w='naturalWidth' in source?source.naturalWidth:source.width;
+  const h='naturalHeight' in source?source.naturalHeight:source.height;
+  if(!w||!h)throw Error('Decode both images before creating the depth view');
+  return {w,h};
+}
+
+// Inverse sampling avoids holes. Bilinear colour keeps subpixel motion smooth.
+export function warp(src:Uint8ClampedArray,map:Float32Array,out:Uint8ClampedArray,w:number,h:number,dx:number,dy:number){
+  for(let y=0,i=0;y<h;y++)for(let x=0;x<w;x++,i++){
+    const u=Math.max(0,Math.min(w-1,x+dx*map[i]));
+    const v=Math.max(0,Math.min(h-1,y+dy*map[i]));
+    const l=u|0,t=v|0,fx=u-l,fy=v-t;
+    const a=4*(t*w+l),b=l===w-1?a:a+4,row=t===h-1?0:w*4;
+    for(let k=0;k<4;k++){
+      const top=src[a+k]+fx*(src[b+k]-src[a+k]);
+      const bottom=src[a+k+row]+fx*(src[b+k+row]-src[a+k+row]);
+      out[4*i+k]=top+fy*(bottom-top);
+    }
+  }
+}
+
+export function depthView(canvas:HTMLCanvasElement,options:DepthOptions){
+  const {image,depth,strength=.03,maxWidth=720,invert=false}=options;
+  const source=size(image),mask=size(depth);
+  if(Math.abs(source.w*mask.h/(source.h*mask.w)-1)>.01)throw Error('Depth and colour aspect ratios must match');
+  if(!(maxWidth>=1&&maxWidth<=4096&&strength>=0&&strength<=.25))throw RangeError('Invalid depth settings');
+  const scale=Math.min(1,maxWidth/source.w,4096/source.h,Math.sqrt(1000000/(source.w*source.h)));
+  const w=Math.max(1,Math.floor(source.w*scale)),h=Math.max(1,Math.floor(source.h*scale));
+  const scratch=document.createElement('canvas');
+  scratch.width=w;scratch.height=h;
+  const read=scratch.getContext('2d',{willReadFrequently:true});
+  const ctx=canvas.getContext('2d');
+  if(!read||!ctx)throw Error('Depth view needs Canvas 2D');
+  read.drawImage(image,0,0,w,h);
+  const original=read.getImageData(0,0,w,h);
+  read.clearRect(0,0,w,h);
+  read.drawImage(depth,0,0,w,h);
+  const pixels=read.getImageData(0,0,w,h).data;
+  const map=new Float32Array(w*h);
+  for(let i=0;i<map.length;i++)map[i]=(pixels[4*i]/255-.5)*(invert?-2:2);
+  const output=ctx.createImageData(w,h);
+  canvas.width=w;canvas.height=h;
+  const controller=options.controller??createController(canvas);
+  function paint({x,y}:View){
+    warp(original.data,map,output.data,w,h,x/.12*w*strength,-y/.09*w*strength);
+    ctx!.putImageData(output,0,0);
+  }
+  const off=controller.subscribe(paint);
+  return {controller,start:controller.start,stop:controller.stop,recenter:controller.recenter,
+    dispose(){off();if(!options.controller)controller.dispose()}};
+}

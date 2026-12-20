@@ -1,0 +1,144 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {FaceLock} from '../dist/fusion.js';
+import {DisplayMotion,Motion} from '../dist/motion.js';
+import {TiltAwareFaces} from '../dist/faces.js';
+import {portrait} from './portrait.mjs';
+import {run} from '../scripts/motion-bench.mjs';
+import {Monitor} from '../dist/monitor.js';
+
+const base={x:.5,y:.5,span:.115,yaw:0};
+const box={x:.5,y:.5,size:.16};
+function frame(cx=80,cy=45){
+  const gray=new Uint8Array(160*90);
+  for(let i=0;i<gray.length;i++){
+    const x=i%160-cx,y=Math.floor(i/160)-cy;
+    if(Math.abs(x)<20&&Math.abs(y)<16)gray[i]=130+65*Math.sin(x*.65+y*.23)+39*Math.cos(y*.91-x*.23);
+  }
+  return gray;
+}
+test('acquisition needs two recent unambiguous detections and forgets a stale scale',()=>{
+  const lock=new FaceLock();
+  const g=frame();
+  lock.observe([box],0,g);
+  assert.equal(lock.read(g,10),null);
+  lock.observe([box],760,g);
+  assert.equal(lock.read(g,779),null);
+  lock.observe([box],835,g);
+  assert.ok(lock.read(g,860));
+  const blank=new Uint8Array(g.length);
+  for(let t=900;t<2500;t+=33)assert.equal(lock.read(blank,t),null);
+  const larger={...box,size:.35};
+  lock.observe([larger],2500,g);
+  assert.equal(lock.read(g,2510),null);
+  lock.observe([larger],2600,g);
+  assert.ok(lock.read(g,2610));
+});
+test('a late match is discarded and ambiguous visitors cannot trigger an initial lock',()=>{
+  const lock=new FaceLock(),g=frame();
+  lock.observe([box],0,g);lock.observe([box],85,g);
+  assert.equal(lock.read(g,600),null);
+  for(let t=700;t<2000;t+=100){
+    lock.observe([{...box,x:.28},{...box,x:.72}],t,g);
+    assert.equal(lock.read(g,t+10),null);
+  }
+});
+test('tolerates camera interruptions and rejects one-frame pose or zoom jumps',()=>{
+  const motion=new Motion(9/16,true);
+  for(let i=0;i<=20;i++)motion.push(base,i*33);
+  for(let i=21;i<=50;i++)motion.push({...base,x:.45},i*33);
+  const held=motion.read(1800);
+  assert.ok(held.x>.025);
+  motion.push({...base,x:.91},1820);
+  motion.push(null,1853);
+  motion.push({...base,x:.91},1886);
+  assert.deepEqual(motion.read(1900),held);
+  motion.push({...base,span:.20},1930);
+  assert.equal(motion.read(1970).z,.60);
+  assert.deepEqual(motion.read(2300),held);
+  assert.ok(motion.read(2700).x<held.x);
+  assert.equal(motion.read(3700).x,0);
+});
+test('moving during startup cannot trap the camera in calibration',()=>{
+  const m=new Motion(9/16,true);
+  for(let i=0;i<50;i++)m.push({...base,x:.5+.15*Math.sin(i/4)},i*33);
+  assert.ok(m.ready);
+  m.reset();
+  assert.equal(m.ready,false);
+});
+test('filter stays finite and monotonic across a step and frame-rate changes',()=>{
+  const m=new DisplayMotion();
+  let last=0;
+  for(let t=0;t<1000;t+=t<200?8:33){
+    const {x}=m.step({x:.12,y:0,z:.6},t,1.15);
+    assert.ok(x>=last-1e-10&&x<=.12+1e-10);
+    last=x;
+  }
+  assert.ok(last>.119);
+});
+test('camera profiles reduce low-speed jitter and hold less lag in a moving target',()=>{
+  for(const hz of [15,24,30,60]){
+    assert.ok(run(true,hz,0,.0007,1.15).roughnessMM<run(false,hz,0).roughnessMM*.6);
+    const old=run(false,hz,.6), current=run(true,hz,.6,.0007,1.15);
+    assert.ok(current.lagMs<old.lagMs);
+    assert.ok(current.rmseMM<old.rmseMM);
+  }
+});
+test('tilt detector returns unrotated coordinates',()=>{
+  const image=portrait(new Uint8Array(256*144).fill(65),128,72,65);
+  const detector=new TiltAwareFaces();
+  for(const angle of [-.49,.49]){
+    const c=Math.cos(angle),s=Math.sin(angle);
+    const rotated=new Uint8Array(image.length).fill(65);
+    for(let i=0;i<image.length;i++){
+      const a=i%256-94,b=(i>>8)-63;
+      const x=Math.round(128+c*a-s*b),y=Math.round(72+s*a+c*b);
+      if(x>=0&&x<256&&y>=0&&y<144)rotated[i]=image[y*256+x];
+    }
+    const face=detector.detect(rotated,256,144)[0];
+    assert.ok(face&&Math.hypot(face.x*256-94,face.y*144-63)<6);
+  }
+});
+test('monitor counts actual reports and time gaps, independent of display frames',()=>{
+  const monitor=new Monitor();
+  for(let i=0;i<60;i++){
+    if(i%2===0)monitor.sample(i*1000/60,i<40);
+    monitor.tick(i*1000/60);
+  }
+  assert.deepEqual(monitor.tick(1000),{fps:60,p95:17,samples:20,coverage:67,gap:367});
+});
+test('continuous original patch survives a prolonged detector gap but cannot coast on a blank frame',()=>{
+  const lock=new FaceLock(),g=frame();
+  lock.observe([box],0,g);
+  lock.observe([box],100,g);
+  for(let i=0;i<240;i++){
+    const time=110+i*33;
+    if(i%10===9)lock.observe([],time-10);
+    assert.ok(lock.read(g,time));
+  }
+  assert.equal(lock.read(new Uint8Array(g.length),8100),null);
+  assert.equal(lock.read(g,8140),null);
+  lock.observe([box],8210,g);
+  lock.observe([box],8320,g);
+  assert.ok(lock.read(g,8330));
+});
+test('a stale patch cannot retain control when a competing face is detected',()=>{
+  const lock=new FaceLock(),g=frame();
+  lock.observe([box],0,g);
+  lock.observe([box],100,g);
+  for(let i=0;i<65;i++)assert.ok(lock.read(g,110+i*33));
+  lock.observe([{...box,x:.9}],2260,g);
+  assert.equal(lock.read(g,2370),null);
+});
+test('a candidate triggers a fast confirmation and steady follow releases detector capacity',()=>{
+  const lock=new FaceLock(),g=frame();
+  assert.equal(lock.detectionInterval,78);
+  lock.observe([box],0,g);
+  assert.equal(lock.detectionInterval,30);
+  lock.observe([box],34,g);
+  assert.ok(lock.read(g,60));
+  assert.equal(lock.detectionInterval,330);
+  lock.read(new Uint8Array(g.length),90);
+  lock.read(new Uint8Array(g.length),120);
+  assert.equal(lock.detectionInterval,78);
+});

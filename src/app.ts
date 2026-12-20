@@ -1,0 +1,405 @@
+import {Motion,DisplayMotion,startBrowser,type Sample} from './index.js';
+import {init} from './render.js';
+import {readGLB,MAX_GLB_BYTES} from './glb.js';
+import {Monitor} from './monitor.js';
+
+const el=(id:string)=>document.getElementById(id)!;
+const canvas=document.querySelector('canvas')!;
+const hint=el('hint'),status=el('status'),button=el('start'),stats=el('stats');
+const provider=el('provider') as HTMLSelectElement,gain=el('gain') as HTMLInputElement;
+const choices=[...document.querySelectorAll<HTMLButtonElement>('nav button')];
+const home=()=>({x:0,y:0,z:.6});
+const display=new DisplayMotion();
+const smoothing=el('smoothing') as HTMLSelectElement;
+const depth=el('depth') as HTMLInputElement;
+const showPreview=el('showPreview') as HTMLInputElement;
+const preview=el('preview'),guide=el('guide'),details=el('details'),error=el('error');
+const file=el('file') as HTMLInputElement;
+const offlineMessage='Move your pointer or drag to explore. Start camera for offline face tracking.';
+const scenes=['The Portal','Afterglow','Facet','Moonrise','Orbit','My model'];
+let motion=new Motion(9/16,true),pointer=home(),index=0;
+let session:AbortController|undefined;
+let draw:ReturnType<typeof init>|undefined;
+let monitor=new Monitor(),lastFace=-Infinity,everDetected=false,ready=false;
+let auto=false,tour=false,changedAt=0,modelLoaded=false,upload=0;
+let rotation={x:0,y:0,scale:1};
+let drag:{x:number;y:number;id:number}|undefined;
+let lastState='';
+function tag(text:string,state='ok'){
+  if(text===lastState)return;
+  status.textContent=lastState=text;
+  status.parentElement!.dataset.state=state;
+}
+function showError(message:string){
+  error.textContent=message;
+  error.hidden=false;
+  hint.textContent=message;
+}
+error.onclick=()=>error.hidden=true;
+const ui:{video:HTMLVideoElement;local:boolean;faceLock:boolean;notify:(msg:string)=>void;reset?:()=>void;choose?:(x:number,y:number)=>void}={
+  video:el('feed') as HTMLVideoElement,local:false,faceLock:false,
+  notify(msg){
+    hint.textContent=msg;
+    tag(msg.includes('permission')?'Camera permission':msg.includes('MediaPipe')?'Loading model':'Finding viewer','wait');
+  }
+};
+type BridgeWindow = Window & {
+  webkit?: {messageHandlers?: {vision?: {postMessage(command:string):void}}};
+  receiveVision?: (sample:Sample|null)=>void;
+  visionEnded?: ()=>void;
+};
+const host=window as BridgeWindow;
+const bridge=host.webkit?.messageHandlers?.vision;
+if(bridge){
+  provider.remove(3);provider.remove(2);provider.remove(1);
+  provider.title='Local Apple Vision';
+}else{
+  if(!['localhost','127.0.0.1'].includes(location.hostname)||!document.querySelector('script[src]')||!/Mac/.test(navigator.platform))
+    provider.remove(0);
+  provider.value=typeof Worker==='undefined'?'local':'face';
+}
+function sourceInfo(){
+  const local=provider.value==='local'||provider.value==='face';
+  el('zoomLabel').hidden=!local;
+  el('previewLabel').hidden=provider.value==='mac';
+  hint.textContent=provider.value==='local'?'Manual target · Center your face in the guide, then hold still.':
+    provider.value==='face'?offlineMessage:
+    provider.value==='web'?'MediaPipe downloads a model from Google and jsDelivr. Camera frames stay here.':
+    'Apple Vision · Frames stay on this Mac. Look toward the camera to calibrate.';
+}
+sourceInfo();
+provider.onchange=sourceInfo;
+let searchingSince=NaN,showingHelp=false;
+function resetGuide(){
+  searchingSince=NaN;showingHelp=false;
+  guide.style.left=guide.style.top='50%';
+  guide.classList.remove('locked');
+  lastFace=-Infinity;
+  ready=everDetected=false;
+}
+function setPreview(){
+  preview.hidden=!session||provider.value==='mac';
+  preview.classList.toggle('concealed',!showPreview.checked);
+}
+showPreview.onchange=setPreview;
+preview.onclick=e=>{
+  if(!session||!ui.choose)return;
+  const r=preview.getBoundingClientRect();
+  const x=1-(e.clientX-r.left)/r.width,y=(e.clientY-r.top)/r.height;
+  motion.reset();resetGuide();
+  guide.style.left=(100-100*x)+'%';
+  guide.style.top=(100*y)+'%';
+  ui.choose(x,y);
+  tag('Finding viewer','wait');
+  hint.textContent='Look at the camera and hold still for a moment.';
+};
+ui.video.onloadedmetadata=()=>{
+  if(ui.video.videoWidth&&ui.video.videoHeight){
+    preview.style.aspectRatio=String(ui.video.videoWidth/ui.video.videoHeight);
+    if(session){motion=new Motion(ui.video.videoHeight/ui.video.videoWidth,true);resetGuide()}
+  }
+};
+function setTour(value:boolean){
+  tour=value;
+  changedAt=performance.now();
+  el('tour').setAttribute('aria-pressed',String(value));
+  el('tour').textContent=value?'Stop tour':'Play all scenes';
+}
+function autoplay(value:boolean){
+  auto=value;
+  el('auto').setAttribute('aria-pressed',String(value));
+  if(!session)tag(value?'Automatic motion':'Pointer control');
+}
+function select(i:number,manual=true){
+  if(i<0||i>=(modelLoaded?6:5))return;
+  if(manual)setTour(false);
+  index=i;
+  choices.forEach((b,j)=>b.setAttribute('aria-pressed',String(i===j)));
+  choices[i].scrollIntoView?.({behavior:'instant',block:'nearest',inline:'nearest'});
+  el('name').textContent=scenes[i];
+  el('number').textContent='0'+(i+1)+' / 0'+(modelLoaded?6:5);
+  canvas.style.cursor=i===5?'grab':'crosshair';
+  if(!session)hint.textContent=i===5?'Drag to rotate. Scroll to zoom. The file stays on this device.':offlineMessage;
+}
+function advance(amount:number,manual=true){
+  const n=modelLoaded?6:5;
+  select((index+amount+n)%n,manual);
+}
+choices.forEach((b,i)=>b.onclick=()=>select(i));
+el('next').onclick=()=>advance(1);
+el('prev').onclick=()=>advance(-1);
+el('tour').onclick=()=>{
+  setTour(!tour);
+  if(tour&&!session)autoplay(true);
+};
+el('auto').onclick=()=>{
+  const next=!auto;
+  if(session)stop();
+  setTour(false);
+  pointer=home();
+  autoplay(next);
+};
+function recenter(){
+  if(auto)autoplay(false);
+  setTour(false);
+  motion.reset();
+  pointer=home();
+  rotation={x:0,y:0,scale:1};
+  resetGuide();
+  if(session){
+    tag('Calibrating','wait');
+    ui.reset?.();
+  }
+}
+depth.onchange=()=>{if(session&&ui.local)recenter()};
+el('reset').onclick=recenter;
+canvas.onpointerdown=e=>{
+  if(index!==5||e.button!==0)return;
+  drag={x:e.clientX,y:e.clientY,id:e.pointerId};
+  canvas.setPointerCapture(e.pointerId);
+  canvas.style.cursor='grabbing';
+};
+canvas.onlostpointercapture=()=>{drag=undefined;canvas.style.cursor=index===5?'grab':'crosshair'};
+canvas.onpointermove=e=>{
+  if(index===5&&drag&&drag.id===e.pointerId){
+    rotation.x+=(e.clientX-drag.x)*.012;
+    rotation.y+=(e.clientY-drag.y)*.012;
+    drag.x=e.clientX;drag.y=e.clientY;
+    return;
+  }
+  if(session||tour)return;
+  if(auto)autoplay(false);
+  const r=canvas.getBoundingClientRect();
+  pointer.x=(e.clientX-r.left-r.width/2)/r.width*.34;
+  pointer.y=-(e.clientY-r.top-r.height/2)/r.height*.20;
+};
+canvas.onwheel=e=>{
+  if(e.ctrlKey)return;
+  if(index===5){
+    e.preventDefault();
+    rotation.scale=Math.min(1.45,Math.max(.25,rotation.scale*Math.exp(-e.deltaY*.001)));
+    return;
+  }
+  if(session)return;
+  autoplay(false);
+  e.preventDefault();
+  pointer.z=Math.min(.87,Math.max(.39,pointer.z+e.deltaY*.0005));
+};
+el('debug').onclick=()=>{
+  stats.hidden=!stats.hidden;
+  if(!stats.hidden)stats.textContent='Measuring…';
+  el('debug').setAttribute('aria-pressed',String(!stats.hidden));
+};
+el('settings').onclick=()=>{
+  details.hidden=!details.hidden;
+  el('settings').setAttribute('aria-expanded',String(!details.hidden));
+  if(!details.hidden)details.scrollIntoView?.({block:'nearest'});
+};
+async function fullscreen(){
+  if(document.fullscreenElement){await document.exitFullscreen();return}
+  if(document.body.classList.contains('focus')){document.body.classList.remove('focus');return}
+  if(bridge||!document.fullscreenEnabled){document.body.classList.add('focus');return}
+  try{await document.body.requestFullscreen()}catch{document.body.classList.add('focus')}
+}
+el('full').onclick=el('leave').onclick=fullscreen;
+gain.oninput=()=>document.querySelector('output')!.value=Math.round(+gain.value*100)+'%';
+window.addEventListener('keydown',e=>{
+  if(e.altKey||e.ctrlKey||e.metaKey||e.repeat)return;
+  if(e.key==='Escape'){error.hidden=true;document.body.classList.remove('focus');return}
+  if((e.target as HTMLElement)?.matches?.('input,select,textarea,[contenteditable]'))return;
+  if(/^[1-6]$/.test(e.key))select(Number(e.key)-1);
+  else if(e.key==='ArrowRight')advance(1);
+  else if(e.key==='ArrowLeft')advance(-1);
+  else if(e.key.toLowerCase()==='r')recenter();
+  else if(e.key.toLowerCase()==='m')el('debug').click();
+  else if(e.key.toLowerCase()==='f')void fullscreen();
+  else if(e.key===' '&&!(e.target instanceof HTMLButtonElement))el('auto').click();
+  else return;
+  e.preventDefault();
+});
+
+async function openModel(input:File){
+  const ticket=++upload;
+  error.hidden=true;
+  try{
+    if(!draw)throw Error('Model preview requires WebGL 2.');
+    if(input.size>MAX_GLB_BYTES)throw Error('Choose a GLB up to 32 MiB.');
+    const bytes=await input.arrayBuffer();
+    if(ticket!==upload)return;
+    const model=readGLB(bytes);
+    draw.setModel(model.data);
+    modelLoaded=true;
+    rotation={x:0,y:0,scale:1};
+    el('custom').hidden=el('clear').hidden=false;
+    scenes[5]=input.name.replace(/\.glb$/i,'')||'My model';
+    select(5);
+    hint.textContent=model.triangles.toLocaleString()+' triangles · Drag to rotate, scroll to zoom.'+
+      (model.simplified?' Static preview without textures or animation.':'');
+  }catch(e){if(ticket===upload)showError(e instanceof Error?e.message:'Unable to open model.')}
+}
+el('load').onclick=()=>file.click();
+file.onchange=()=>{
+  const selected=file.files?.[0];
+  if(selected)void openModel(selected);
+  file.value='';
+};
+el('clear').onclick=()=>{
+  upload++;modelLoaded=false;
+  el('custom').hidden=el('clear').hidden=true;
+  draw?.setModel(null);
+  select(index===5?0:index);
+};
+window.addEventListener('dragover',e=>{
+  if(!e.dataTransfer?.types.includes('Files'))return;
+  e.preventDefault();el('drop').hidden=false;
+});
+window.addEventListener('dragleave',e=>{if(!e.relatedTarget)el('drop').hidden=true});
+window.addEventListener('drop',e=>{
+  e.preventDefault();el('drop').hidden=true;
+  const input=e.dataTransfer?.files[0];
+  if(input)void openModel(input);
+});
+
+function stop(message='Camera off. Move your pointer to look around.'){
+  session?.abort();session=undefined;
+  setPreview();resetGuide();
+  provider.disabled=false;pointer=home();
+  button.classList.remove('live');
+  el('startLabel').textContent='Start camera';
+  hint.textContent=message;
+  tag('Pointer control');
+}
+async function native(push:(s:Sample|null)=>void,signal:AbortSignal){
+  if(bridge){
+    return new Promise<void>((resolve,reject)=>{
+      host.receiveVision=push;
+      host.visionEnded=()=>reject(Error('Apple Vision stopped. Check camera permission.'));
+      signal.addEventListener('abort',()=>{
+        delete host.receiveVision;
+        delete host.visionEnded;
+        bridge.postMessage('stop');
+        resolve();
+      },{once:true});
+      bridge.postMessage('start');
+    });
+  }
+  const res=await fetch('/native',{method:'POST',headers:{'X-Tracking':'start'},signal});
+  if(!res.ok||!res.body)throw Error(res.status===409?'Camera in use.': 'Apple Vision unavailable. Choose Face lock in Settings.');
+  const reader=res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buf='';
+  for(;;){
+    const chunk=await reader.read();
+    if(chunk.done)throw Error('Apple Vision stopped. Check Camera permissions in System Settings.');
+    const lines=(buf+chunk.value).split('\n');
+    buf=lines.pop()!;
+    if(lines.length)push(JSON.parse(lines[lines.length-1]));
+  }
+}
+button.onclick=async()=>{
+  if(session)return stop();
+  error.hidden=true;
+  autoplay(false);
+  session=new AbortController();
+  const {signal}=session,mac=provider.value==='mac';
+  ui.faceLock=provider.value==='face';
+  ui.local=provider.value==='local'||ui.faceLock;
+  preview.classList.toggle('selectable',ui.faceLock);
+  preview.title=ui.faceLock?'Click a face to follow it':'Mirrored preview';
+  resetGuide();setPreview();
+  monitor=new Monitor();
+  tag('Starting camera','wait');
+  motion=new Motion(mac ? .75 : 9/16,true);
+  provider.disabled=true;button.classList.add('live');
+  el('startLabel').textContent='Stop camera';
+  hint.textContent='Allow camera access, then hold still facing the screen.';
+  let received=false;
+  function push(s:Sample|null){
+    if(signal.aborted)return;
+    received=true;
+    const time=performance.now();
+    monitor.sample(time,!!s);
+    if(ui.faceLock){
+      if(s){
+        searchingSince=NaN;
+        if(showingHelp){
+          showingHelp=false;
+          hint.textContent=ready?'Move left or right to explore. Click a face in the preview to select it.':'Hold still for a moment.';
+        }
+      }else if(!Number.isFinite(searchingSince))searchingSince=time;
+      else if(!showingHelp && time-searchingSince>3200){
+        showingHelp=true;
+        hint.textContent='Face the light and look straight ahead. Still searching? Stop camera, choose Manual target in Settings and restart.';
+      }
+    }
+    if(s){
+      lastFace=time;
+      everDetected=true;
+      if(!mac){
+        guide.style.left=(100-100*s.x)+'%';
+        guide.style.top=(100*s.y)+'%';
+        guide.classList.add('locked');
+      }
+    }else if(time-lastFace>140)guide.classList.remove('locked');
+    motion.push(s&&ui.local&&!depth.checked?{...s,span:.115}:s,time);
+    if(motion.ready&&!ready){
+      ready=true;
+      hint.textContent=ui.faceLock?'Move left or right to explore. Click a face in the preview to select it.':
+        'Move left or right to look around. Recenter to set a new starting position.';
+    }
+  }
+  function fail(e:unknown){
+    if(signal.aborted)return;
+    stop();
+    tag('Camera stopped','error');
+    showError(e instanceof Error?e.message:String(e));
+  }
+  try{
+    if(mac){
+      const timeout=setTimeout(()=>{
+        if(!received&&!signal.aborted)hint.textContent='No camera frames. Check Terminal camera access in macOS settings.';
+      },8000);
+      signal.addEventListener('abort',()=>clearTimeout(timeout),{once:true});
+      await native(push,signal);
+    }else await startBrowser(push,fail,signal,undefined,ui);
+  }catch(e){fail(e)}
+};
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden&&session)stop('Camera stopped while tab was hidden.');
+});
+window.addEventListener('pagehide',e=>{stop();if(!e.persisted)draw?.dispose()});
+canvas.addEventListener('webglcontextlost',()=>tag('Recovering graphics','wait'));
+canvas.addEventListener('webglcontextrestored',()=>tag(session?'Resuming camera':'Graphics restored'));
+autoplay(!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+function frame(time:number){
+  if(!draw)return;
+  if(tour&&time-changedAt>9000){advance(1,false);changedAt=time}
+  if(auto){
+    const t=time*.00088;
+    pointer={x:.115*Math.sin(t),y:.045*Math.sin(t*2),z:.6+.07*Math.sin(t*.5)};
+  }
+  const target=session?motion.read(time):pointer;
+  const k=+gain.value;
+  const goal={x:target.x*k,y:target.y*k,z:Math.max(.32,.6+(target.z-.6)*k)};
+  const pose=display.step(goal,time,session?Number(smoothing.value)||1:.72);
+  if(index===5)draw.orient(rotation.x,rotation.y,rotation.scale);
+  draw(index,pose,time);
+  if(session&&everDetected){
+    if(time-lastFace>700)tag('Looking for viewer','wait');
+    else if(time-lastFace>180)tag('Holding position','wait');
+    else if(!ready)tag('Calibrating','wait');
+    else tag('Tracking live');
+  }
+  const report=monitor.tick(time);
+  if(report&&!stats.hidden){
+    const {fps,p95,samples,coverage,gap}=report;
+    stats.textContent=fps+' FPS · p95 '+p95+' ms'+
+      (session?'\n'+samples+' samples/s · '+(coverage??0)+'% valid\nLongest gap '+gap+' ms':'')+
+      '\nXYZ cm  '+[pose.x,pose.y,pose.z].map(v=>(v*100).toFixed(1)).join('  ')+
+      '\nRender scale '+draw.quality().toFixed(2)+'×';
+  }
+  requestAnimationFrame(frame);
+}
+try{
+  draw=init(canvas);
+  frame(performance.now());
+}catch(e){showError(String(e));hint.textContent='Enable graphics acceleration to view the 3D scene.'}

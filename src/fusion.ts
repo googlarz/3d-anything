@@ -1,0 +1,241 @@
+import {denoise} from './denoise.js';
+import {Patch} from './local.js';
+import type {Sample} from './motion.js';
+import {detectorCode} from './worker-data.js';
+
+export interface Box {x:number;y:number;size:number}
+const aspect=9/16;
+const distance=(a:Box,b:Box)=>Math.hypot(a.x-b.x,(a.y-b.y)*aspect);
+const clamp=(v:number,lo:number,hi:number)=>Math.max(lo,Math.min(hi,v));
+
+// Low-rate face detections seed and validate a high-rate image tracker.
+// A face box is never mapped directly onto a displayed pose during follow.
+export class FaceLock {
+  private patch?:Patch;
+  private box?:Box;
+  private pending?:Box;
+  private pendingAt=-Infinity;
+  private anchorFrame?:Uint8Array;
+  private lastGood=-Infinity;
+  private lockedAt=-Infinity;
+  private lastCandidate=-Infinity;
+  private misses=0;
+  private offsetX=0;
+  private offsetY=0;
+  private patchWidth=.28;
+  private anchor?:Box;
+  private lastDetection=-Infinity;
+  private lastChecked=-Infinity;
+  private severalAt=-Infinity;
+  private ambiguous=false;
+  private choice?:{x:number;y:number;at:number};
+
+  // Let a viewer choose a region when the camera sees several faces.
+  // This overrides geometry only, without recognizing anyone.
+  choose(x:number,y:number,time:number){
+    this.choice={x,y,at:time};
+    this.patch=undefined;
+    this.box=this.pending=this.anchor=this.anchorFrame=undefined;
+    this.ambiguous=false;
+    this.lastDetection=this.lastGood=this.severalAt=-Infinity;
+  }
+
+  get needsDetection(){return !this.patch||this.misses>1}
+
+  // Once a plausible candidate arrives, ask for a second, independent
+  // frame immediately. Empty scenes still use the slower search cadence.
+  get detectionInterval(){
+    if(!this.needsDetection)return 330;
+    return this.pending?30:78;
+  }
+
+  observe(boxes:Box[],time:number,frame?:Uint8Array){
+    if(time<=this.lastChecked)return;
+    this.lastChecked=time;
+    // A previous face size is only a short-lived geometric prior. A viewer
+    // returning farther from the screen must be able to acquire a fresh lock.
+    if(time-this.lastGood>2600 && time-this.lastDetection>2600){
+      this.patch=undefined;
+      this.box=undefined;
+      this.anchor=undefined;
+      this.anchorFrame=undefined;
+    }
+    if(boxes.length)this.lastCandidate=time;
+    if(boxes.length>1)this.severalAt=time;
+    // During a crossing, a bounding box alone cannot tell which person
+    // emerged on which side. Keep matching the original image instead of
+    // immediately creating a new template from the foreground face.
+    if(this.patch && this.misses>0 && time-this.severalAt<1900){
+      this.pending=undefined;
+      this.ambiguous=true;
+      return;
+    }
+    if(this.choice && time<this.choice.at)return;
+    if(this.choice && time-this.choice.at>3000)this.choice=undefined;
+    const prev=this.box;
+    let best:Box|undefined, cost=Infinity,runnerUp=Infinity;
+    for(const box of boxes){
+      if(!(box.size>.065&&box.size<.7&&box.x>.04&&box.x<.96&&box.y>.05&&box.y<.95))continue;
+      const d=prev?distance(box,prev):Math.hypot(box.x-(this.choice?.x??.5),(box.y-(this.choice?.y??.5))*aspect);
+      if(this.choice && d>box.size*.74)continue;
+      const ratio=prev?Math.abs(Math.log(box.size/prev.size)):0;
+      // Preserve the last viewer while two faces cross, without biometric ID.
+      if(prev){
+        if(ratio>.67 && (time-this.lastGood<540||boxes.length!==1))continue;
+        if(d>prev.size*.78 && (time-this.lastGood<920||boxes.length>1))continue;
+      }
+      const score=d+.17*ratio-.08*box.size;
+      if(score<cost){runnerUp=cost;best=box;cost=score}
+      else runnerUp=Math.min(runnerUp,score);
+    }
+    if(!best || runnerUp-cost<.032){this.pending=undefined;return}
+    const near=prev && distance(prev,best)<Math.max(.026,prev.size*.24);
+    if(this.patch && near && this.misses<2){
+      this.lastDetection=time;
+      this.pending=undefined;
+      return;
+    }
+    const prior=this.pending;
+    if(!prior || time-this.pendingAt>500 || distance(prior,best)>best.size*.33 || Math.abs(prior.size/best.size-1)>.24){
+      this.pending=best;
+      this.pendingAt=time;
+      return;
+    }
+    this.pending=undefined;
+    this.lastDetection=time;
+    this.choice=undefined;
+    this.anchor=best;
+    this.anchorFrame=frame?.slice();
+  }
+
+  read(gray:Uint8Array,time:number):Sample|null{
+    const anchor=this.anchor;
+    if(anchor){
+      this.anchor=undefined;
+      if(time-this.lastDetection>300){this.anchorFrame=undefined;return null}
+      // Seed from the frame the detector saw, then validate against live
+      // pixels. It is the only low-resolution snapshot retained in flight.
+      const cx=clamp(Math.round(anchor.x*160),16,142);
+      const cy=clamp(Math.round(anchor.y*90-anchor.size*10),12,76);
+      const next=new Patch(cx,cy);
+      const stored=this.anchorFrame;
+      this.anchorFrame=undefined;
+      if(stored && !next.read(stored))return null;
+      this.patch=next;
+      this.offsetX=anchor.x-cx/160;
+      this.offsetY=anchor.y-cy/90;
+      this.patchWidth=anchor.size;
+      this.box=anchor;
+      this.lockedAt=time;
+      this.misses=0;
+    }
+    if(!this.patch||!this.box)return null;
+    const sample=this.patch.read(gray);
+    if(!sample){
+      this.misses++;
+      if(this.misses>12 && time-this.severalAt>1900)this.patch=undefined;
+      return null;
+    }
+    if(this.ambiguous){
+      this.ambiguous=false;
+      this.lastDetection=time;
+    }
+    const box={
+      x:sample.x+this.offsetX,
+      y:sample.y+this.offsetY,
+      size:this.patchWidth*sample.span/.115
+    };
+    // A frontal detector can go quiet on a sustained tilt. Keep an
+    // uninterrupted match to the original template while the field is
+    // otherwise empty. A gap or a competing detection requires validation.
+    const continuous=time-this.lastGood<150 && this.misses===0 && time-this.lastCandidate>1200;
+    if(!continuous && time-this.lastDetection>2200 && time-this.lockedAt>2200){
+      this.patch=undefined;
+      return null;
+    }
+    this.misses=0;
+    this.box=box;
+    this.lastGood=time;
+
+    return {x:box.x,y:box.y,span:clamp(box.size*.39,.04,.32),yaw:0};
+  }
+}
+
+interface Response {faces:Box[]; time:number}
+export function cameraReader(emit:(value:Sample|null)=>void,notify:(message:string)=>void,onFailure:(error:Error)=>void){
+  const small=document.createElement('canvas');
+  small.width=160;small.height=90;
+  const fine=document.createElement('canvas');
+  fine.width=256;fine.height=144;
+  const coarse=small.getContext('2d',{willReadFrequently:true});
+  const full=fine.getContext('2d',{willReadFrequently:true});
+  if(!coarse||!full)throw Error('Camera tracking needs Canvas 2D.');
+  let worker:Worker;
+  try{
+    if(!detectorCode)throw Error('Missing worker bundle');
+    const url=URL.createObjectURL(new Blob([detectorCode],{type:'text/javascript'}));
+    try{worker=new Worker(url)}finally{URL.revokeObjectURL(url)}
+  }catch{throw Error('Face detection is blocked here. Choose Manual target in Settings.')}
+  let stopped=false, busy=false,started=-Infinity;
+  const lock=new FaceLock();
+  const snapshot=new Uint8Array(160*90);
+  let lastTimely=performance.now();
+  const raw=new Uint8Array(160*90),gray=new Uint8Array(160*90);
+  function close(){
+    if(stopped)return;
+    stopped=true;
+    worker.terminate();
+    gray.fill(0);raw.fill(0);snapshot.fill(0);
+    small.width=fine.width=0;
+  }
+  function fail(){
+    if(stopped)return;
+    close();
+    onFailure(Error('Face detection could not start here. Choose Manual target in Settings.'));
+  }
+  worker.onerror=fail;
+  worker.onmessageerror=fail;
+  worker.onmessage=({data}:MessageEvent<Response>)=>{
+    if(stopped)return;
+    busy=false;
+    const now=performance.now();
+    if(now-data.time<=220){
+      lastTimely=now;
+      lock.observe(data.faces,data.time,snapshot);
+    }
+    snapshot.fill(0);
+  };
+  notify('Face the camera for a moment. Tracking starts automatically.');
+  return {
+    close,
+    choose(x:number,y:number){
+      lock.choose(x,y,performance.now());
+      if(!busy)started=-Infinity;
+    },
+    tick(video:HTMLVideoElement){
+      if(stopped)return;
+      const now=performance.now();
+      if((busy && now-started>3200)||now-lastTimely>3500)return fail();
+      coarse.drawImage(video,0,0,160,90);
+      const data=coarse.getImageData(0,0,160,90).data;
+      for(let i=0;i<gray.length;i++)raw[i]=(data[4*i]+2*data[4*i+1]+data[4*i+2])/4;
+      denoise(raw,160,90,gray);
+      const sample=lock.read(gray,now);
+      // Switch to the acquisition cadence as soon as the patch is lost,
+      // even if the next periodic validation is still hundreds of ms away.
+      if(!busy && now-started>=lock.detectionInterval){
+        busy=true;
+        started=now;
+        snapshot.set(gray);
+        const ratio=video.videoHeight/video.videoWidth||9/16;
+        const w=Math.min(256,Math.round(256/ratio)),h=Math.min(256,Math.round(256*ratio));
+        if(fine.width!==w)fine.width=w;
+        if(fine.height!==h)fine.height=h;
+        full.drawImage(video,0,0,w,h);
+        const pixels=full.getImageData(0,0,w,h).data;
+        worker.postMessage({pixels,time:now,w,h},[pixels.buffer]);
+      }
+      emit(sample);
+    }
+  };
+}

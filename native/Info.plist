@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>org.3d-anything.local.tracker</string>
+  <key>CFBundleName</key><string>3D Anything Tracker</string>
+  <key>NSCameraUsageDescription</key>
+  <string>3D Anything uses your camera to adjust the scene as you move. Frames stay on this Mac.</string>
+</dict></plist>

@@ -1,0 +1,172 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Patch } from '../dist/local.js';
+
+// A deterministic continuous image sampled at arbitrary translations and sizes.
+// The background stays put as the viewer moves.
+function portrait(dx = 0, dy = 0, scale = 1, gain = 1, bias = 0) {
+  const frame = new Uint8Array(160 * 90);
+  for (let j = 0; j < 90; j++) for (let i = 0; i < 160; i++) {
+    const x = (i - 80 - dx) / scale, y = (j - 45 - dy) / scale;
+    const blob = (cx, cy, w, h) => Math.exp(-(((x-cx)/w)**2 + ((y-cy)/h)**2));
+    let v = 50 + 10 * Math.cos(i * 0.3 + j * 0.6);
+    if ((x/22)**2 + (y/26)**2 < 1) {
+      v = 155 + 13*Math.sin(x*0.68+y*0.43) + 10*Math.cos(x*0.32-y*1.12)
+        + 7*Math.cos(x*1.75+y*0.69) + x
+        - 95*blob(-8,-5,4,2) - 103*blob(8,-5,4,2)
+        + 38*blob(1,1,2,4) - 70*blob(0,8,7,1.8);
+    }
+    frame[j*160+i] = Math.max(0, Math.min(255, Math.round(v*gain+bias)));
+  }
+  return frame;
+}
+
+function check(sample, dx, dy, scale = 1, tolerance = 0.35) {
+  assert.ok(sample, 'unexpected dropout');
+  const error = Math.hypot(sample.x*160 - 80 - dx, sample.y*90 - 45 - dy);
+  assert.ok(error < tolerance, `translation error ${error}px at (${dx},${dy})`);
+  assert.ok(Math.abs(sample.span / 0.115 - scale) < 0.035, `scale ${sample.span / 0.115} vs ${scale}`);
+}
+
+test('follows subpixel movement under changes in brightness and contrast', () => {
+  const p = new Patch();
+  check(p.read(portrait()), 0, 0);
+  for (let i = 1; i <= 45; i++) {
+    const dx = 13*Math.sin(i/4), dy = 7*Math.sin(i/3);
+    check(p.read(portrait(dx, dy, 1, 0.62, 36)), dx, dy);
+  }
+});
+
+test('follows a gradual zoom in both directions', () => {
+  const p = new Patch();
+  p.read(portrait());
+  for (let i = 1; i <= 60; i++) {
+    const size = 1 + 0.25*Math.sin(i/9);
+    check(p.read(portrait(i/4, -i/6, size)), i/4, -i/6, size, 0.5);
+  }
+});
+
+test('rejects occlusion and flat frames without drifting from the initial template', () => {
+  const p = new Patch();
+  assert.equal(p.read(new Uint8Array(160*90).fill(140)), null);
+  check(p.read(portrait()), 0, 0);
+  const hidden = portrait(2, 0);
+  for (let y = 0; y < 90; y++) hidden.fill(148, y*160, y*160+82);
+  for (let i = 0; i < 6; i++) assert.equal(p.read(hidden), null);
+  assert.equal(p.read(new Uint8Array(160*90).fill(90)), null);
+  check(p.read(portrait(3, -2)), 3, -2);
+});
+
+test('gates implausible jumps and confirms consistent relocation after loss', () => {
+  const p = new Patch();
+  p.read(portrait());
+  assert.equal(p.read(portrait(9, -1)), null);
+  check(p.read(portrait(-2, 1)), -2, 1);
+  const far = portrait(39,-15);
+  assert.equal(p.read(far), null);
+  let sample = null;
+  for (let n = 0; n < 4 && !sample; n++) sample = p.read(far);
+  check(sample, 39, -15);
+});
+
+test('unrelated texture and low-contrast flicker cannot acquire a target', () => {
+  const p = new Patch();
+  p.read(portrait());
+  for (let n = 0; n < 10; n++) {
+    const noise = Uint8Array.from({ length: 160 * 90 }, (_, i) =>
+      128 + (n % 2 ? 110 : 3) * Math.sin(i*3.13+n)*Math.cos(i*0.74));
+    assert.equal(p.read(noise), null);
+  }
+  check(p.read(portrait()), 0, 0);
+});
+
+test('a remote candidate is discarded when the next frame contradicts it', () => {
+  const p = new Patch();
+  p.read(portrait());
+  const blank = new Uint8Array(160*90);
+  assert.equal(p.read(blank), null);
+  assert.equal(p.read(blank), null);
+  assert.equal(p.read(portrait(39, -15)), null);
+  assert.equal(p.read(portrait(-36, 11)), null);
+  check(p.read(portrait(1, 1)), 1, 1);
+});
+
+// Approximate a viewer rolling and turning their head, moving their mouth,
+// and briefly covering one eye. Independent moving highlights and a static
+// textured wall make individual image regions unreliable.
+function movingFace(t, { other = false, occluded = false } = {}) {
+  const frame = new Uint8Array(160*90);
+  const x = 80 + 17*Math.sin(t/12), y = 45 + 8*Math.sin(t/8);
+  const angle = 0.26*Math.sin(t/15), yaw = 0.42*Math.sin(t/13);
+  const c = Math.cos(angle), s = Math.sin(angle), scale = 1 + 0.07*Math.sin(t/11);
+  for (let j = 0; j < 90; j++) for (let i = 0; i < 160; i++) {
+    const u = ((i-x)*c + (j-y)*s) / (scale*Math.cos(yaw));
+    const v = ((j-y)*c - (i-x)*s) / scale;
+    const blob = (cx, cy, w, h) => Math.exp(-(((u-cx)/w)**2 + ((v-cy)/h)**2));
+    let value = 95 + 32*Math.sin(i/2)*Math.cos(j/5) + 10*Math.sin(i+j);
+    if ((u/22)**2 + (v/26)**2 < 1) {
+      value = 150 + 6*Math.cos(u*0.68+v*0.29) + 6*Math.sin(u*0.32-v*1.12)
+        + 7*Math.cos(u*1.15+v*0.66) + u
+        - 95*blob(other ? -5 : -8,-5,4,2) - 103*blob(other ? 6 : 8,-5,4,2)
+        + 38*blob(1 + 4*yaw,1,2,4) - 70*blob(0,other ? 12 : 8+Math.sin(t/4),7,1.8);
+      value += 22*blob(3*Math.sin(t/9),-6,2,3);
+      if (occluded && u < -1 && v < -1) value = 47 + 4*Math.sin(j);
+    }
+    frame[j*160+i] = Math.max(0, Math.min(255, Math.round(value + 13*Math.sin(t/22))));
+  }
+  return { frame, x, y, scale };
+}
+
+test('retains the original face through roll, expression changes and a covered eye', () => {
+  const p = new Patch();
+  for (let i = 0; i < 120; i++) {
+    const { frame, x, y, scale } = movingFace(i, { occluded: i >= 55 && i <= 76 });
+    const m = p.read(frame);
+    assert.ok(m, 'dropout at ' + i);
+    const error = Math.hypot(m.x*160 - x, m.y*90 - y);
+    assert.ok(error < 1.8, 'wrong position at ' + i + ': ' + error);
+    assert.ok(Math.abs(m.span/0.115 - scale) < 0.12, 'wrong scale at ' + i);
+  }
+});
+
+test('rejects a different face after loss, then recognizes the original when it returns', () => {
+  const p = new Patch();
+  p.read(movingFace(0).frame);
+  for (let i = 0; i < 12; i++) assert.equal(p.read(new Uint8Array(160*90)), null);
+  for (let i = 0; i < 16; i++) assert.equal(p.read(movingFace(i, { other: true }).frame), null);
+  let sample;
+  for (let i = 0; i < 4 && !sample; i++) sample = p.read(movingFace(0).frame);
+  check(sample, 0, 0);
+});
+
+test('accepts a detector-provided center away from the image midpoint', () => {
+  const p = new Patch(48, 62);
+  check(p.read(portrait(-32, 17)), -32, 17);
+  check(p.read(portrait(-29, 15)), -29, 15);
+});
+
+test('reacquires the original at a new position and angle after a long interruption', () => {
+  const p = new Patch();
+  p.read(movingFace(0).frame);
+  for (let i = 0; i < 13; i++) assert.equal(p.read(new Uint8Array(160*90)), null);
+  const target = movingFace(22);
+  let sample;
+  for (let i = 0; i < 6 && !sample; i++) sample = p.read(target.frame);
+  assert.ok(sample);
+  assert.ok(Math.hypot(sample.x*160 - target.x, sample.y*90 - target.y) < 1.5);
+});
+
+test('does not jump to a stationary lookalike visible during calibration', () => {
+  const p = new Patch();
+  const poster = portrait(49, 0);
+  const scene = dx => {
+    const frame = portrait(dx, 0);
+    for (let j = 0; j < 90; j++) frame.set(poster.subarray(j*160+105, (j+1)*160), j*160+105);
+    return frame;
+  };
+  check(p.read(scene(0)), 0, 0);
+  for (let i = 0; i < 12; i++) assert.equal(p.read(poster), null);
+  let sample;
+  for (let i = 0; i < 5 && !sample; i++) sample = p.read(scene(-32));
+  check(sample, -32, 0);
+});

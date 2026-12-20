@@ -1,0 +1,40 @@
+/** Rolling counters only. Never retain camera frames or viewer coordinates. */
+export class Monitor {
+  private intervals:number[]=[];
+  private last=NaN;
+  private since=NaN;
+  private seen=0;
+  private received=0;
+  private frames=0;
+  private maxGap=0;
+  private previous=NaN;
+  sample(now:number,valid:boolean){
+    this.received++;
+    if(valid){
+      this.seen++;
+      if(Number.isFinite(this.previous))this.maxGap=Math.max(this.maxGap,now-this.previous);
+      this.previous=now;
+    }
+  }
+  tick(now:number){
+    if(!Number.isFinite(this.since))this.since=now;
+    if(Number.isFinite(this.last)&&now>this.last){
+      this.intervals.push(now-this.last);
+      this.frames++;
+    }
+    this.last=now;
+    const duration=now-this.since;
+    if(duration<1000)return;
+    const hz=1000/duration;
+    const sorted=this.intervals.sort((a,b)=>a-b);
+    const report={
+      fps:Math.round(this.frames*hz),p95:Math.round(sorted[Math.ceil(.95*sorted.length)-1]??0),
+      samples:Math.round(this.seen*hz),coverage:this.received?Math.round(this.seen*100/this.received):null,
+      gap:Math.round(Math.max(this.maxGap,Number.isFinite(this.previous)?now-this.previous:0))
+    };
+    this.frames=this.seen=this.received=this.maxGap=0;
+    this.intervals=[];
+    this.since=now;
+    return report;
+  }
+}

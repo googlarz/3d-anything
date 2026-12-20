@@ -1,0 +1,94 @@
+# 3D Anything integrations
+
+Use Node 22 or newer. From a checkout run `npm ci`, `npm run build:packages` and `npm pack ./dist/packages/dom`. Install the resulting local archive in your project with `npm install ./3d-anything-dom-0.3.0.tgz`. Repeat for react, r3f or depth. The scoped names below are local packages. No npm registry publication is required. Alternatively, run `npm pack` at the root and install that archive for all four entry points. Replace `@3d-anything/dom` with `3d-anything/dom`, and similarly for the others.
+
+Run in a browser on HTTPS or localhost. Allow blob workers. Call start from a click and handle camera denial. Pointer movement works without permission. The examples use one viewer and unscaled, screen-aligned coordinates. Release each view on unmount.
+
+## HTML
+
+```html
+<section id="poster">
+  <h1 data-depth="90">Foreground</h1>
+  <div data-depth="-50">Background</div>
+</section>
+<button id="start">Start camera</button>
+<button id="stop">Stop camera</button>
+```
+
+```js
+import { enable } from '@3d-anything/dom';
+const view = enable(document.querySelector('#poster'));
+document.querySelector('#start').onclick = () => view.start().catch(console.error);
+document.querySelector('#stop').onclick = view.stop;
+// On teardown call view.dispose()
+```
+
+The value sets horizontal and vertical displacement in CSS pixels per metre of viewer movement. Positive values move opposite the viewer. Zero holds the screen plane. Translations of nested layers add up. The adapter temporarily controls CSS translate and leaves transform alone. It watches new descendants and data-depth changes.
+
+## React 19
+
+```jsx
+'use client';
+import { ThreeDAnything, useParallax } from '@3d-anything/react';
+export function Product() {
+  const { ref, start, stop } = useParallax();
+  return <section ref={ref}>
+    <h2 data-depth="70">Moonrise</h2>
+    <button onClick={() => start().catch(console.error)}>Track heading</button>
+    <button onClick={stop}>Stop</button>
+    <ThreeDAnything scene={3} style={{height:400}} />
+  </section>;
+}
+```
+
+The viewer wraps the [Web Component](ELEMENT.md) and has its own camera controls. The hook moves annotated HTML descendants. Use a single camera owner at a time.
+
+## React Three Fiber 9
+
+Install React 19, React DOM 19, Three.js r180 or newer and @react-three/fiber 9 in the host.
+For TypeScript with @types/three 0.180, install @webgpu/types and include "@webgpu/types" in compilerOptions.types alongside existing entries if GPUTexture is missing.
+
+```jsx
+'use client';
+import { useRef } from 'react';
+import { Canvas } from '@react-three/fiber';
+import { HeadTracking } from '@3d-anything/r3f';
+export function WindowView() {
+  const input = useRef(null);
+  return <>
+    <button onClick={() => input.current?.start().catch(console.error)}>Start</button>
+    <button onClick={() => input.current?.stop()}>Stop</button>
+    <Canvas frameloop="demand">
+      <HeadTracking width={0.32} onReady={value => { input.current = value }} />
+      <mesh position={[0,0,-0.15]}>
+        <boxGeometry args={[0.10,0.10,0.10]} />
+        <meshNormalMaterial />
+      </mesh>
+    </Canvas>
+  </>;
+}
+```
+
+Width is the displayed canvas width in metres. Height defaults to the current aspect ratio. Use a dedicated perspective camera without competing controls. Unmount restores the host camera. The render loop remains owned by Fiber.
+
+## Colour image and depth map
+
+```js
+import { depthView } from '@3d-anything/depth';
+const [image,depth] = await Promise.all(['photo.jpg','depth.png'].map(async url => {
+  const img = new Image();
+  img.src = url;
+  await img.decode();
+  return img;
+}));
+const photo = depthView(document.querySelector('canvas'), {image,depth,strength:0.03});
+document.querySelector('#start').onclick = () => photo.start().catch(console.error);
+document.querySelector('#stop').onclick = photo.stop;
+// Call photo.dispose() on teardown
+```
+
+Use a dedicated canvas and two aligned, same-aspect images readable by Canvas 2D. White is near, black is far and mid-grey is the screen plane. Set invert to true for reverse maps. The renderer samples the red channel with bilinear colour interpolation. The default width cap is 720 pixels and the total cap is one megapixel. This visual effect cannot reconstruct hidden surfaces or infer depth. Large shifts can stretch edges.
+
+## Share one camera
+
+Create one controller with `createController(surface, console.error)` from the DOM package. Pass it as the second argument of enable, the argument of useParallax, the controller prop of HeadTracking or the controller option of depthView. Call start and stop on that controller. Dispose the views first, then the controller. A hidden tab stops capture.

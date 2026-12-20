@@ -1,0 +1,25 @@
+name: Test
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm test
+      - run: node scripts/packages.mjs
+      - run: git diff --exit-code 3D-Anything.html
+      - if: runner.os == 'macOS'
+        run: |
+          sh native/demo.sh
+          sh native/window.sh --build-only
+          native/.build/tracker --self-test
+          native/.build/window --self-test

@@ -1,0 +1,94 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {spatialize} from '../dist/index.js';
+import {scene} from '../dist/scenes.js';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+
+function cameraFixture(){
+  const matrix=()=>({elements:[42],fromArray(a){this.elements=[...a]},invert(){}});
+  const camera={near:.01,far:100,position:{x:1,y:2,z:3,set(x,y,z){Object.assign(this,{x,y,z})}},
+    quaternion:{x:0,y:1,z:0,w:0,identity(){this.set(0,0,0,1)},set(x,y,z,w){Object.assign(this,{x,y,z,w})}},
+    projectionMatrix:matrix(),projectionMatrixInverse:matrix(),updateMatrixWorld(){}};
+  return camera;
+}
+
+test('controller accepts a custom tracker and restores host camera',()=>{
+  const camera=cameraFixture();
+  const ctrl=spatialize({camera,width:.52,height:.30});
+  for(let i=0;i<20;i++)ctrl.push({x:i<15?.5:.43,y:.5,span:.12,yaw:0},i*40);
+  assert.ok(ctrl.ready);
+  assert.ok(ctrl.update(800).x>0);
+  assert.equal(camera.projectionMatrix.elements.length,16);
+  ctrl.dispose();ctrl.dispose();
+  assert.equal(camera.position.x,1);
+  assert.equal(camera.quaternion.y,1);
+  assert.deepEqual(camera.projectionMatrix.elements,[42]);
+  assert.throws(()=>ctrl.update());
+});
+
+test('each scene has complete finite triangles',()=>{
+  for(let i=0;i<5;i++){
+    const data=scene(i);
+    assert.ok(data.length>18000 && data.every(Number.isFinite));
+    assert.equal(data.length%18,0);
+  }
+});
+
+test('standalone app starts, switches scenes and closes native capture with mocked WebGL and bridge',async()=>{
+  const html=readFileSync('3D-Anything.html','utf8');
+  const js=html.split('<script>')[1].split('</script>')[0];
+  const draws=[],messages=[],elements={};
+  const gl=new Proxy({drawArrays:(_,__,n)=>draws.push(n)},{get:(obj,key)=>obj[key]??(()=>true)});
+  const element=id=>elements[id]??={style:{},classList:{add(){},remove(){},toggle(){}},parentElement:{dataset:{}},clientWidth:960,clientHeight:540,remove(){},setAttribute(){},addEventListener(){},getContext:()=>gl,value:id==='provider'?'mac':'1'};
+  const choices=[0,1,2,3,4].map(element);
+  const document={getElementById:element,querySelector:element,querySelectorAll:()=>choices,addEventListener(){}};
+  const window={webkit:{messageHandlers:{vision:{postMessage:m=>messages.push(m)}}},addEventListener(){}};
+  let frame;
+  runInNewContext(js,{window,document,performance,setTimeout,clearTimeout,AbortController,devicePixelRatio:1,requestAnimationFrame:cb=>frame=cb});
+  for(const b of choices){b.onclick();frame(performance.now())}
+  assert.equal(new Set(draws).size,5);
+  const task=element('start').onclick();
+  window.receiveVision(null);
+  await element('start').onclick();
+  await task;
+  assert.deepEqual(messages,['start','stop']);
+});
+
+test('Three.js camera starts offline, smooths between video ticks and releases the worker',async t=>{
+  const replace=(name,value)=>{
+    const original=Object.getOwnPropertyDescriptor(globalThis,name);
+    Object.defineProperty(globalThis,name,{value,configurable:true});
+    t.after(()=>original?Object.defineProperty(globalThis,name,original):delete globalThis[name]);
+  };
+  let stops=0,workers=0,callbacks=0;
+  const track=Object.assign(new EventTarget(),{stop(){stops++}});
+  const video={
+    videoWidth:640,videoHeight:360,srcObject:null,
+    play(){this.onloadedmetadata()},pause(){},
+    requestVideoFrameCallback(){callbacks++;return 1},
+    cancelVideoFrameCallback(){callbacks--}
+  };
+  replace('Worker',class{constructor(){workers++}terminate(){workers--}});
+  replace('navigator',{mediaDevices:{getUserMedia:async()=>({getTracks:()=>[track]})}});
+  replace('document',{createElement:tag=>tag==='video'?video:{getContext:()=>({})}});
+  const notices=[];
+  const view=spatialize({camera:cameraFixture(),width:.52,height:.30,onStatus:m=>notices.push(m)});
+  try{
+    await view.start();
+    assert.equal(workers,1);
+    assert.ok(notices.some(m=>m.includes('Tracking starts')));
+    for(let i=0;i<15;i++)view.push({x:.5,y:.5,span:.115,yaw:0},i*34);
+    assert.ok(view.ready);
+    view.update(500);
+    view.push({x:.45,y:.5,span:.115,yaw:0},510);
+    const a=view.update(517),b=view.update(534);
+    assert.ok(a.x>0&&b.x>a.x);
+    view.stop();
+    assert.equal(workers,0);
+    assert.equal(stops,1);
+    assert.equal(callbacks,0);
+    assert.equal(view.ready,false);
+    assert.equal(video.srcObject,null);
+  }finally{view.dispose()}
+});

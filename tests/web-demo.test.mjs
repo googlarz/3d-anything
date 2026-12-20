@@ -1,0 +1,106 @@
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {portrait} from './portrait.mjs';
+
+const html=readFileSync('3D-Anything.html','utf8');
+const source=html.split('<script>')[1].split('</script>')[0];
+
+test('offline HTML starts camera, locks on, bridges loss and reacquires in the same session',async()=>{
+  let t=0,render,frame,closed=0,terminated=0,cameras=0,workerCode='',runs=0;
+  let gray=new Uint8Array(256*144);
+  let pose;
+  const gl=new Proxy({
+    getUniformLocation:(_,n)=>n,
+    uniform3f:(name,...args)=>{if(name==='eye')pose=args}
+  },{get:(target,key)=>target[key]??(()=>true)});
+  const elements={},events={};
+  const element=id=>elements[id]??={
+    clientWidth:960,clientHeight:540,style:{},parentElement:{dataset:{}},
+    addEventListener(){},setAttribute(){},remove(){},classList:{add(){},toggle(){},remove(){}},
+    getContext:()=>gl,value:id==='gain'||id==='smoothing'?'1':'',
+    play(){},pause(){},readyState:4,
+    requestVideoFrameCallback(cb){frame=cb;return 1},
+    cancelVideoFrameCallback(){frame=null},
+  };
+  const nav=Array.from({length:6},(_,i)=>element('scene'+i));
+  const document={
+    hidden:false,body:element('body'),
+    getElementById:element,querySelector:s=>s==='script[src]'?null:element(s),
+    querySelectorAll:()=>nav,addEventListener:(type,cb)=>events[type]=cb,
+    createElement(tag){
+      assert.equal(tag,'canvas');
+      const surface={getContext:()=>({drawImage(){},getImageData(){
+        const data=new Uint8ClampedArray(surface.width*surface.height*4);
+        for(let y=0;y<surface.height;y++)for(let x=0;x<surface.width;x++){
+          const v=gray[Math.floor(y*144/surface.height)*256+Math.floor(x*256/surface.width)];
+          const i=4*(y*surface.width+x);
+          data[i]=data[i+1]=data[i+2]=v;data[i+3]=255;
+        }
+        return {data};
+      }})};
+      return surface;
+    }
+  };
+  class Worker {
+    constructor(){
+      this.context={self:{postMessage:data=>this.onmessage({data})},atob};
+      runInNewContext(workerCode,this.context);
+    }
+    postMessage(data){
+      runs++;
+      this.context.self.onmessage({data});
+    }
+    terminate(){terminated++}
+  }
+  const track={stop(){closed++},addEventListener(){},removeEventListener(){}};
+  const navigator={platform:'MacIntel',mediaDevices:{getUserMedia(){
+    cameras++;return Promise.resolve({getTracks:()=>[track]});
+  }}};
+  const env={
+    navigator,document,window:{addEventListener(){}},location:{hostname:''},Worker,
+    URL:{createObjectURL(blob){workerCode=blob.data;return 'blob:test'},revokeObjectURL(){}},
+    Blob:class {constructor([data]){this.data=data}},
+    requestAnimationFrame:cb=>render=cb,performance:{now:()=>t},atob,
+    AbortController,setTimeout,clearTimeout,devicePixelRatio:1,
+  };
+  runInNewContext(source,env);
+  assert.equal(element('provider').value,'face');
+  assert.equal(cameras,0);
+  await element('start').onclick();
+  try{
+    assert.equal(cameras,1);
+    assert.ok(workerCode.includes('Open Source Computer Vision Library'));
+    function step(cx){
+      gray.fill(65);
+      if(cx!==null)portrait(gray,cx,72,60);
+      t+=1000/60;render(t);
+      t+=1000/60;frame();render(t);
+    }
+    for(let i=0;i<30;i++)step(128);
+    assert.equal(element('status').textContent,'Tracking live');
+    for(let i=1;i<=30;i++)step(128+i);
+    assert.ok(pose[0]<-.035);
+    const previous=pose[0];
+    for(let i=0;i<12;i++)step(null);
+    assert.equal(element('status').textContent,'Holding position');
+    assert.ok(Math.abs(pose[0]-previous)<.02);
+    for(let i=0;i<24;i++)step(null);
+    for(let i=0;i<22;i++)step(95);
+    assert.equal(element('status').textContent,'Tracking live');
+    assert.ok(pose[0]>.025);
+    assert.ok(runs>5&&runs<70);
+    for(let i=0;i<103;i++)step(null);
+    assert.match(element('hint').textContent,/Manual target/);
+    for(let i=0;i<30;i++)step(128);
+    assert.doesNotMatch(element('hint').textContent,/Manual target/);
+    assert.equal(element('status').textContent,'Tracking live');
+    assert.equal(cameras,1);
+  }finally{
+    await element('start').onclick();
+  }
+  assert.equal(terminated,1);
+  assert.equal(closed,1);
+  assert.equal(frame,null);
+});

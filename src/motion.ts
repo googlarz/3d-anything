@@ -1,0 +1,195 @@
+/** Unmirrored image coordinates, x/width, y/height, eye span/width, yaw in radians. */
+export type Sample = { x: number; y: number; span: number; yaw: number };
+
+type Eye = { x: number; y: number; z: number };
+const home = { x: 0, y: 0, z: 0.60 };
+const assumedEyeSpan = 0.063;
+const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
+const mix = (a: number, b: number, t: number) => a + (b - a) * t;
+
+function median(values: number[]): number {
+  values.sort((a, b) => a - b);
+  return values[Math.floor(values.length / 2)]!;
+}
+
+/** Approximate eye position in metres. Call reset() after changing the viewer or camera. */
+export class Motion {
+  private readonly aspect: number;
+  private baseline: { x: number; y: number; span: number } | undefined;
+  private candidates: Array<{ x: number; y: number; span: number }> = [];
+  private start = 0;
+  private initial: {x:number;y:number;span:number;at:number}[]=[];
+  private latest = -Infinity;
+  private seen = -Infinity;
+  private eye = home;
+
+  private speed={x:0,y:0};
+  private candidate?: {x:number;y:number;span:number;at:number};
+  private lastRaw?: {x:number;y:number;span:number};
+  private recovery=0;
+
+  constructor(frameHeightOverWidth = 9 / 16, private readonly continuous=false) {
+    if (!Number.isFinite(frameHeightOverWidth) || frameHeightOverWidth <= 0) {
+      throw new RangeError('Expected positive frame height / width');
+    }
+    this.aspect = frameHeightOverWidth;
+  }
+
+  get ready(): boolean { return this.baseline !== undefined; }
+
+  reset(): void {
+    this.baseline = undefined;
+    this.candidates = [];
+    this.latest = this.seen = -Infinity;
+    this.initial=[];
+    this.eye = home;
+    this.speed={x:0,y:0};
+    this.candidate=this.lastRaw=undefined;
+    this.recovery=0;
+  }
+
+  push(sample: Sample | null, nowMs: number): void {
+    if (!Number.isFinite(nowMs) || nowMs <= this.latest) return;
+    this.latest = nowMs;
+    if (!sample || !(sample.x >= 0 && sample.x <= 1 && sample.y >= 0 && sample.y <= 1 &&
+        sample.span >= 0.025 && sample.span <= 0.6 && Math.abs(sample.yaw) <= 0.85)) {
+      this.candidates = [];
+      this.candidate=undefined;
+      return;
+    }
+
+    // Undo foreshortening before estimating distance. Use an approximate pinhole
+    // model referenced to the image centre, then subtract the neutral offset.
+    const span = sample.span / Math.cos(sample.yaw);
+    const x = (0.5 - sample.x) * assumedEyeSpan / span;
+    const y = (0.5 - sample.y) * this.aspect * assumedEyeSpan / span;
+    if (!this.baseline) {
+      if (Math.abs(sample.yaw) > 0.25) {
+        this.candidates = [];
+        return;
+      }
+      if(this.continuous){
+        // Some viewers start moving as soon as the preview lights up. After
+        // a second of continuous movement, use the median instead of getting
+        // stuck restarting the calibration window on every movement.
+        if(nowMs-this.seen>275)this.initial=[];
+        this.initial.push({x,y,span,at:nowMs});
+        if(this.initial.length>180)this.initial.shift();
+      }
+      const first = this.candidates[0];
+      if (!first || nowMs - this.seen > 250 ||
+          Math.hypot(x - first.x, y - first.y) > 0.025 ||
+          Math.abs(span / first.span - 1) > 0.10) {
+        this.candidates = [];
+        this.start = nowMs;
+      }
+      this.seen = nowMs;
+      this.candidates.push({ x, y, span });
+      const moving=this.initial.length>=10&&nowMs-this.initial[0].at>=1100;
+      if (moving || (nowMs-this.start>=(this.continuous?310:400)&&this.candidates.length>=6)) {
+        if(moving)this.candidates=this.initial;
+        this.baseline = {
+          x: median(this.candidates.map(p => p.x)),
+          y: median(this.candidates.map(p => p.y)),
+          span: median(this.candidates.map(p => p.span)),
+        };
+        this.initial=[];
+        this.candidates = [];
+      }
+      return;
+    }
+
+    const gap=nowMs-this.seen;
+    if(this.continuous){
+      // A single large discontinuity is often a different track. Wait for
+      // confirmation instead of moving the scene to a spurious position.
+      const last=this.lastRaw??this.baseline;
+      const jump=Math.hypot(x-last.x,y-last.y);
+      if(jump>Math.min(.070,.024+.0011*gap)||Math.abs(span/last.span-1)>.14){
+        const c=this.candidate;
+        if(!c||nowMs-c.at>200||Math.hypot(c.x-x,c.y-y)>.042||Math.abs(c.span/span-1)>.12){
+          this.candidate={x,y,span,at:nowMs};
+          return;
+        }
+        this.recovery=nowMs+155;
+      }
+      this.lastRaw={x,y,span};
+      this.candidate=undefined;
+      if(gap>160)this.recovery=nowMs+155;
+    }
+    const prior = this.held(nowMs);
+    const dt = Math.min(nowMs - this.seen, 50);
+    const follow = (from: number, to: number, speed: number) => {
+      // Damp small jitter, respond faster to large moves, cap single-frame jumps.
+      const error = to - from;
+      const amplitude=Math.abs(error);
+      const tau = this.continuous
+        ? (speed<1 ? 105 : 16+64/(1+(amplitude/.005)**2)+94/(1+(amplitude/.0013)**4))
+        : 75 - 52 * Math.min(1, Math.abs(error) / 0.03);
+      if(nowMs<this.recovery)speed=Math.min(speed,.42);
+      const step = speed * dt / 1000;
+      const quiet=this.continuous?Math.min(1,amplitude/(speed<1 ? .002 : .00085)):1;
+      return from + clamp(error * quiet * -Math.expm1(-dt / tau), -step, step);
+    };
+    this.eye = {
+      x: follow(prior.x, clamp(x - this.baseline.x, -0.35, 0.35), 1.2),
+      y: follow(prior.y, clamp(y - this.baseline.y, -0.25, 0.25), 1.2),
+      z: follow(prior.z, clamp(home.z * this.baseline.span / span, 0.28, 1.2), 0.9),
+    };
+    if(this.continuous){
+      for(const axis of ['x','y'] as const){
+        const delta=this.eye[axis]-prior[axis];
+        const speed=delta/Math.max(1,gap);
+        const old=this.speed[axis];
+        this.speed[axis]=gap>90||nowMs<this.recovery||speed*old<0
+          ? 0 : mix(old,clamp(speed,-.00075,.00075),.7);
+      }
+    }
+    this.seen = nowMs;
+  }
+
+  read(nowMs:number):Eye{
+    const p=this.held(nowMs);
+    if(!this.continuous||!this.ready||!Number.isFinite(nowMs))return p;
+    // Bridge the interval between samples. Stop predicting on stale input.
+    const age=clamp(nowMs-this.seen,0,120);
+    const lead=Math.min(38,age+9)*clamp((120-age)/72,0,1);
+    const factor=Math.min(1,Math.hypot(this.speed.x,this.speed.y)/.00005);
+    p.x+=this.speed.x*lead*factor;
+    p.y+=this.speed.y*lead*factor;
+    return p;
+  }
+
+  private held(nowMs: number): Eye {
+    if (!this.ready || !Number.isFinite(nowMs)) return { ...home };
+    // Decay even when the camera stops delivering frames altogether.
+    const t = clamp((nowMs - this.seen - (this.continuous?700:150)) / (this.continuous?1050:450), 0, 1);
+    const blend = t * t * (3 - 2 * t);
+    return {
+      x: mix(this.eye.x, home.x, blend),
+      y: mix(this.eye.y, home.y, blend),
+      z: mix(this.eye.z, home.z, blend),
+    };
+  }
+}
+
+// Integrate a critically damped spring at display cadence. The exact solution
+// for a held target also works when camera and screen refresh rates differ.
+export class DisplayMotion {
+  private position={...home};
+  private velocity={x:0,y:0,z:0};
+  private last=-Infinity;
+  step(goal:Eye,time:number,smooth=1):Eye{
+    const dt=clamp(time-this.last,0,40)/1000;
+    this.last=time;
+    for(const axis of ['x','y','z'] as const){
+      const offset=this.position[axis]-goal[axis];
+      const rate=(axis==='z'?29:44)/smooth;
+      const decay=Math.exp(-rate*dt);
+      const c=this.velocity[axis]+rate*offset;
+      this.position[axis]=goal[axis]+(offset+c*dt)*decay;
+      this.velocity[axis]=(this.velocity[axis]-rate*c*dt)*decay;
+    }
+    return {...this.position};
+  }
+}

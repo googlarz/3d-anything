@@ -1,0 +1,109 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {JSDOM} from 'jsdom';
+import {createElement as h,act,StrictMode} from 'react';
+import {renderToString} from 'react-dom/server';
+import {createRoot} from 'react-dom/client';
+import {create} from '@react-three/test-renderer';
+import {PerspectiveCamera} from 'three';
+import {enable} from '../dist/dom.js';
+import {depthView,warp} from '../dist/depth.js';
+import {HeadTracking} from '../dist/r3f.js';
+import {ThreeDAnything,useParallax} from '../dist/react.js';
+globalThis.IS_REACT_ACT_ENVIRONMENT=true;
+function dom(t){
+  const w=new JSDOM('<main></main>',{pretendToBeVisual:true}).window;
+  for(const name of ['window','document','MutationObserver','requestAnimationFrame','cancelAnimationFrame']){
+    globalThis[name]=w[name];t.after(()=>delete globalThis[name]);
+  }
+  t.after(()=>w.close());
+  return w.document.querySelector('main');
+}
+function source(){
+  let fn;
+  return {eye:{x:0,y:0,z:.6},get live(){return !!fn},
+    subscribe(cb){fn=cb;cb(this.eye);return ()=>{fn=null}},
+    move(x){this.eye.x=x;fn(this.eye)}};
+}
+test('DOM responds to changes, preserves transforms and restores styles',async t=>{
+  const root=dom(t),shared=source();
+  root.innerHTML='<i data-depth="100" style="transform:rotate(5deg);translate:1px"></i>';
+  const layer=root.firstChild;
+  const view=enable(root,shared);
+  shared.move(.1);
+  assert.equal(layer.style.translate,'-10px 0px');
+  layer.dataset.depth='-50';
+  await Promise.resolve();
+  assert.equal(layer.style.translate,'5px 0px');
+  view.dispose();
+  assert.equal(layer.style.translate,'1px');
+  assert.equal(layer.style.transform,'rotate(5deg)');
+  assert.equal(shared.live,false);
+});
+test('React viewer SSR and strict-mode parallax cleanup',async t=>{
+  assert.match(renderToString(h(ThreeDAnything,{scene:3})),/three-d-anything scene="3"/);
+  const el=dom(t),root=createRoot(el),shared=source();
+  function App(){const {ref}=useParallax(shared);return h('div',{ref},h('b',{'data-depth':50}))}
+  await act(()=>root.render(h(StrictMode,null,h(App))));
+  shared.move(.1);
+  assert.equal(el.querySelector('b').style.translate,'-5px 0px');
+  await act(()=>root.unmount());
+  assert.equal(shared.live,false);
+});
+test('R3F uses a real perspective camera and restores it on unmount',async t=>{
+  globalThis.self={cancelAnimationFrame(){}}; t.after(()=>delete globalThis.self);
+  const camera=new PerspectiveCamera(60,1,.1,100),shared=source();
+  camera.position.set(1,2,3);
+  const renderer=await create(h(HeadTracking,{width:.32,height:.18,controller:shared}),{camera});
+  const original=camera.projectionMatrix.clone();
+  shared.move(.05);
+  await renderer.advanceFrames(2,1/60);
+  assert.equal(camera.position.x,.05);
+  assert.ok(camera.projectionMatrix.elements[8]);
+  await renderer.unmount();
+  assert.equal(shared.live,false);
+  assert.deepEqual(camera.position.toArray(),[1,2,3]);
+  assert.ok(camera.projectionMatrix.equals(original));
+});
+test('depth sampling preserves centre, clamps edges and interpolates opposite planes',()=>{
+  const a=Uint8ClampedArray.from([0,0,0,255,100,0,0,255,200,0,0,255]);
+  const out=a.slice(),map=Float32Array.of(1,0,-1);
+  warp(a,map,out,3,1,0,0);assert.deepEqual(a,out);
+  warp(a,map,out,3,1,.5,0);
+  assert.deepEqual([out[0],out[4],out[8]],[50,100,150]);
+  warp(a,map,out,3,1,-1,0);assert.deepEqual(a,out);
+  assert.throws(()=>depthView({},{image:{width:2,height:1},depth:{width:1,height:1}}),/aspect/);
+});
+test('a depth canvas follows its shared controller and stops drawing after disposal',t=>{
+  dom(t);
+  const shared=source(),sources=[];
+  const image={width:4,height:1},depth={...image};
+  const data=Uint8ClampedArray.from([0,0,0,255,100,0,0,255,200,0,0,255,255,0,0,255]);
+  const read={drawImage(input){this.input=input},clearRect(){},
+    getImageData(){return {data:this.input===image?data:new Uint8ClampedArray(16).fill(255)}}};
+  document.createElement=()=>({getContext:()=>read});
+  const canvas={getContext:()=>({createImageData:()=>({data:new Uint8ClampedArray(16)}),
+    putImageData:({data})=>sources.push(data.slice())})};
+  const view=depthView(canvas,{image,depth,strength:.25,controller:shared});
+  assert.deepEqual(sources[0],data);
+  shared.move(.12);
+  assert.equal(sources[1][0],100);
+  view.dispose();
+  assert.equal(shared.live,false);
+});
+test('controller leaves camera off by default and releases events and frames',t=>{
+  const root=dom(t);
+  root.innerHTML='<i data-depth="90"></i>';
+  const queue=new Map();
+  globalThis.requestAnimationFrame=fn=>{queue.set(1,fn);return 1};
+  globalThis.cancelAnimationFrame=id=>queue.delete(id);
+  root.getBoundingClientRect=()=>({left:0,top:0,width:100,height:100});
+  const view=enable(root);
+  assert.equal(view.controller.active,false);
+  const move=()=>root.dispatchEvent(new window.MouseEvent('pointermove',{clientX:95,clientY:50}));
+  move();queue.get(1)(16);
+  assert.ok(view.controller.eye.x>0);
+  view.dispose();move();
+  assert.equal(queue.size,0);
+  assert.equal(root.firstChild.style.translate,'');
+});

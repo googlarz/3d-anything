@@ -1,0 +1,252 @@
+import {cameraReader} from './fusion.js';
+import {localReader} from './local.js';
+import type { Sample } from './motion.js';
+
+export interface BrowserAssets {
+  moduleUrl: string;
+  wasmRoot: string;
+  modelUrl: string;
+}
+
+const base = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+const defaults: BrowserAssets = {
+  moduleUrl: base + '/vision_bundle.mjs',
+  wasmRoot: base + '/wasm',
+  modelUrl: 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task',
+};
+
+interface Point { x: number; y: number; z: number }
+interface Tracker {
+  detectForVideo(video: HTMLVideoElement, timeMs: number): { faceLandmarks: Point[][] };
+  close(): void;
+}
+interface Vision {
+  FilesetResolver: { forVisionTasks(root: string): Promise<unknown> };
+  FaceLandmarker: {
+    createFromOptions(files: unknown, options: {
+      baseOptions: { modelAssetPath: string };
+      runningMode: 'VIDEO';
+      numFaces: number;
+    }): Promise<Tracker>;
+  };
+}
+
+// Eye corners are less sensitive to gaze direction than iris positions.
+function measure(face: Point[] | undefined, width: number, height: number): Sample | null {
+  const a = face?.[33], b = face?.[133], c = face?.[362], d = face?.[263];
+  if (!a || !b || !c || !d || width <= 0 || height <= 0) return null;
+  const x = (a.x + b.x + c.x + d.x) / 4;
+  const y = (a.y + b.y + c.y + d.y) / 4;
+  const dx = (c.x + d.x - a.x - b.x) / 2;
+  const dy = (c.y + d.y - a.y - b.y) / 2 * height / width;
+  const dz = (c.z + d.z - a.z - b.z) / 2;
+  const span = Math.hypot(dx, dy);
+  const yaw = Math.atan2(dz, span);
+  if (![x, y, span, yaw].every(Number.isFinite) || span <= 0) return null;
+  return { x, y, span, yaw };
+}
+
+/** Resolves once streaming starts. Startup errors reject, runtime failures call onError. */
+export async function startBrowser(
+  onSample: (s: Sample | null) => void,
+  onError: (e: Error) => void,
+  signal: AbortSignal,
+  assets: BrowserAssets = defaults,
+  ui?: {video: HTMLVideoElement; local:boolean; faceLock?:boolean; notify:(message:string)=>void; reset?:()=>void; choose?:(x:number,y:number)=>void},
+): Promise<void> {
+  if (signal.aborted) return;
+  const policy=(document as Document & {permissionsPolicy?:{allowsFeature:(name:string)=>boolean};featurePolicy?:{allowsFeature:(name:string)=>boolean}});
+  if((policy.permissionsPolicy ?? policy.featurePolicy)?.allowsFeature('camera')===false)
+    throw Error('This preview blocks camera access. Open the downloaded file in a separate browser window.');
+  if (!navigator.mediaDevices?.getUserMedia) {
+    throw new Error('Webcam access requires a supported browser on localhost or HTTPS.');
+  }
+  const video = ui?.video ?? document.createElement('video');
+  let face:ReturnType<typeof cameraReader>|undefined;
+  let local: ReturnType<typeof localReader> | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let promptHint: ReturnType<typeof setTimeout> | undefined;
+  let warmup = 0;
+  let lastFrame=0;
+  let loading = false;
+  function enableLocal() {
+    if (stopped) return;
+    face?.close();
+    face=undefined;
+    if(ui?.faceLock){
+      face=cameraReader(onSample,ui.notify,fail);
+      if(stopped)face.close();
+      else ui.choose=face.choose;
+      return;
+    }
+    local = localReader();
+    warmup = performance.now() + 1200;
+    ui?.notify('Center your face inside the guide and hold still. Recenter to retry.');
+  }
+  video.muted = true;
+  video.playsInline = true;
+  let tracker: Tracker | undefined;
+  let stream: MediaStream | undefined;
+  const perFrame = typeof video.requestVideoFrameCallback === 'function';
+  let frame: number | undefined;
+  let lastTime = -1;
+  let stopped = false;
+  let running = false;
+
+  // Browser permission prompts, play() and model creation cannot all be
+  // cancelled. Settle the caller independently and release late resources.
+  let ready!: () => void;
+  let rejectStartup!: (error: Error) => void;
+  const startup = new Promise<void>((resolve, reject) => {
+    ready = resolve;
+    rejectStartup = reject;
+  });
+
+  function stop() {
+    if (stopped) return;
+    stopped = true;
+    face?.close();
+    face=undefined;
+    clearTimeout(timer);
+    clearTimeout(promptHint);
+    if (ui?.reset === enableLocal){ ui.reset = undefined; ui.choose=undefined; }
+    signal.removeEventListener('abort', abort);
+    if (frame !== undefined) {
+      if (perFrame) video.cancelVideoFrameCallback(frame);
+      else cancelAnimationFrame(frame);
+    }
+    for (const track of stream?.getTracks() ?? []) {
+      track.removeEventListener('ended', disconnected);
+      track.stop();
+    }
+    // A restart can reuse the same preview element.
+    if (stream && video.srcObject === stream) {
+      video.pause();
+      video.srcObject = null;
+    }
+    stream = undefined;
+    tracker?.close();
+    tracker = undefined;
+  }
+
+  function abort() {
+    stop();
+    ready();
+  }
+
+  function fail(error: unknown) {
+    if (stopped) return;
+    stop();
+    const reason = error instanceof Error ? error : new Error(String(error));
+    if (running) onError(reason);
+    else rejectStartup(reason);
+  }
+
+  function disconnected() {
+    fail(new Error('Webcam disconnected or permission revoked.'));
+  }
+
+  function schedule() {
+    if (stopped) return;
+    frame = perFrame ? video.requestVideoFrameCallback(tick) : requestAnimationFrame(tick);
+  }
+
+  function checkFrames(){
+    if(stopped)return;
+    const age=performance.now()-lastFrame;
+    if(age>=5000)return fail(Error('The camera stopped delivering video. Close other camera apps and try again.'));
+    timer=setTimeout(checkFrames,Math.max(1,Math.ceil(5000-age)));
+  }
+  function tick() {
+    frame = undefined;
+    if (stopped) return;
+    try {
+      if (video.readyState >= 2 && (perFrame || video.currentTime !== lastTime)) {
+        lastFrame=performance.now();
+        lastTime = video.currentTime;
+        if(tracker){
+          const result = tracker.detectForVideo(video, performance.now());
+          onSample(measure(result.faceLandmarks[0], video.videoWidth, video.videoHeight));
+        }else if(face)face.tick(video);
+        else if(local && performance.now()>=warmup)onSample(local(video));
+      }
+      // Schedule only after detection, skipping frames missed during inference.
+      schedule();
+    } catch (error) {
+      fail(error);
+    }
+  }
+
+  async function initialize() {
+    ui?.notify('Waiting for camera permission…');
+    if (stopped) return;
+    promptHint = setTimeout(() => ui?.notify(
+      'No prompt? Open in a separate browser window and check site camera permissions.'
+    ), 7000);
+    timer = setTimeout(() => fail(Error('Camera permission timed out. Check site permissions and retry.')), 60000);
+    const granted = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: {
+        facingMode: 'user', width: { ideal: 640 }, height: { ideal: 360 },
+        aspectRatio: { ideal: 16 / 9 }, frameRate: { ideal: 30 },
+      },
+    });
+    if (stopped) {
+      for (const track of granted.getTracks()) track.stop();
+      return;
+    }
+    stream = granted;
+    clearTimeout(promptHint);
+    clearTimeout(timer);
+    const tracks = stream.getTracks();
+    if (!tracks.length || tracks.some(track => track.readyState === 'ended')) return disconnected();
+    for (const track of tracks) track.addEventListener('ended', disconnected);
+    video.srcObject = stream;
+    timer = setTimeout(() => fail(Error('Camera playback timed out. Close other camera apps and retry.')), 12000);
+    await video.play();
+    if (stopped) return;
+    clearTimeout(timer);
+    if (ui?.local) {
+      ui.reset = enableLocal;
+      enableLocal();
+    } else {
+      ui?.notify('Camera on. Loading MediaPipe…');
+      if (stopped) return;
+      loading = true;
+      timer = setTimeout(() => fail(Error('Model download timed out. Choose Face lock or Manual target.')), 18000);
+      const url = new URL(assets.moduleUrl, document.baseURI).href;
+      const vision: Vision = await import(/* @vite-ignore */ url);
+      if (stopped) return;
+      const files = await vision.FilesetResolver.forVisionTasks(assets.wasmRoot);
+      if (stopped) return;
+      const created = await vision.FaceLandmarker.createFromOptions(files, {
+        baseOptions: { modelAssetPath: assets.modelUrl },
+        runningMode: 'VIDEO',
+        numFaces: 1,
+      });
+      if (stopped) return created.close();
+      tracker = created;
+      clearTimeout(timer);
+      loading = false;
+      ui?.notify('Camera on. Hold still for calibration.');
+    }
+    if (stopped) return;
+    schedule();
+    running = true;
+    lastFrame=performance.now();
+    timer=setTimeout(checkFrames,5000);
+    ready();
+  }
+
+  signal.addEventListener('abort', abort, { once: true });
+  initialize().catch(error => {
+    if (stopped) return;
+    if (loading) return fail(Error('Camera opened, but MediaPipe failed to load. Choose Face lock or Manual target.'));
+    const name = error instanceof Error ? error.name : '';
+    if (name === 'NotAllowedError') return fail(Error('Camera blocked. Open outside the preview and allow camera access in the browser and macOS Privacy & Security.'));
+    if (name === 'NotFoundError') return fail(Error('No camera detected. Connect a camera and retry.'));
+    if (name === 'NotReadableError') return fail(Error('Camera busy or unavailable. Close other camera apps and retry.'));
+    fail(error);
+  });
+  return startup;
+}
