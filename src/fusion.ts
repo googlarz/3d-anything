@@ -4,8 +4,7 @@ import type {Sample} from './motion.js';
 import {detectorCode} from './worker-data.js';
 
 export interface Box {x:number;y:number;size:number}
-const aspect=9/16;
-const distance=(a:Box,b:Box)=>Math.hypot(a.x-b.x,(a.y-b.y)*aspect);
+
 const clamp=(v:number,lo:number,hi:number)=>Math.max(lo,Math.min(hi,v));
 
 // Low-rate face detections seed and validate a high-rate image tracker.
@@ -13,8 +12,20 @@ const clamp=(v:number,lo:number,hi:number)=>Math.max(lo,Math.min(hi,v));
 export type TargetPolicy='sticky'|'locked';
 export class FaceLock {
   constructor(private readonly policy:TargetPolicy='sticky'){}
+  private aspect=9/16;
+  setAspect(ratio:number){
+    if(!Number.isFinite(ratio)||ratio<=0||ratio===this.aspect)return;
+    this.invalidate();
+    this.aspect=ratio;
+  }
+  private distance(a:Box,b:Box){
+    return Math.hypot(a.x-b.x,(a.y-b.y)*this.aspect);
+  }
   private acquired=false;
   invalidate(){
+    if(this.choice && this.policy==='locked')this.acquired=true;
+    this.choice=this.box=undefined;
+    this.lastDetection=this.lastGood=this.severalAt=this.lastCandidate=-Infinity;
     this.patch=this.anchor=this.anchorFrame=this.pending=undefined;
     this.ambiguous=this.tied=false;
   }
@@ -97,7 +108,7 @@ export class FaceLock {
     let best:Box|undefined, cost=Infinity,runnerUp=Infinity;
     for(const box of boxes){
       if(!(box.size>.065&&box.size<.7&&box.x>.04&&box.x<.96&&box.y>.05&&box.y<.95))continue;
-      const d=prev?distance(box,prev):Math.hypot(box.x-(this.choice?.x??.5),(box.y-(this.choice?.y??.5))*aspect);
+      const d=prev?this.distance(box,prev):Math.hypot(box.x-(this.choice?.x??.5),(box.y-(this.choice?.y??.5))*this.aspect);
       if(this.choice && d>box.size*.74)continue;
       const ratio=prev?Math.abs(Math.log(box.size/prev.size)):0;
       // Preserve the last viewer while two faces cross, without biometric ID.
@@ -111,7 +122,7 @@ export class FaceLock {
     }
     this.tied=!!best&&runnerUp-cost<.032;
     if(!best || this.tied){this.pending=undefined;return}
-    const near=prev && distance(prev,best)<Math.max(.026,prev.size*.24);
+    const near=prev && this.distance(prev,best)<Math.max(.026,prev.size*.24);
     if(this.patch && near && this.misses===0){
       this.lastDetection=time;
       this.pending=undefined;
@@ -124,7 +135,7 @@ export class FaceLock {
       return;
     }
     const prior=this.pending;
-    if(!prior || time-this.pendingAt>500 || distance(prior,best)>best.size*.33 || Math.abs(prior.size/best.size-1)>.24){
+    if(!prior || time-this.pendingAt>500 || this.distance(prior,best)>best.size*.33 || Math.abs(prior.size/best.size-1)>.24){
       this.pending=best;
       this.pendingAt=time;
       return;
@@ -143,7 +154,7 @@ export class FaceLock {
       // Seed from the frame the detector saw, then validate against live
       // pixels. It is the only low-resolution snapshot retained in flight.
       const cx=clamp(Math.round(anchor.x*160),16,142);
-      const cy=clamp(Math.round(anchor.y*90-anchor.size*10),12,76);
+      const cy=clamp(Math.round(anchor.y*90-anchor.size*10*(9/16)/this.aspect),12,76);
       const next=new Patch(cx,cy);
       const stored=this.anchorFrame;
       this.anchorFrame=undefined;
@@ -214,7 +225,7 @@ export class DetectionBudget {
 }
 
 interface Response {faces:Box[]; time:number}
-export function cameraReader(emit:(value:Sample|null)=>void,notify:(message:string)=>void,onFailure:(error:Error)=>void,policy:TargetPolicy='sticky'){
+export function cameraReader(emit:(value:Sample|null)=>void,notify:(message:string)=>void,onFailure:(error:Error)=>void,policy:TargetPolicy='sticky',initialAspect=9/16){
   const small=document.createElement('canvas');
   small.width=160;small.height=90;
   const fine=document.createElement('canvas');
@@ -232,6 +243,7 @@ export function cameraReader(emit:(value:Sample|null)=>void,notify:(message:stri
   let worker=spawn(),lastRestart=-Infinity;
   let stopped=false, busy=false,started=-Infinity;
   const lock=new FaceLock(policy),budget=new DetectionBudget();
+  lock.setAspect(initialAspect);
   const snapshot=new Uint8Array(160*90);
   let staleSince=NaN;
   const raw=new Uint8Array(160*90),gray=new Uint8Array(160*90);
@@ -285,7 +297,11 @@ export function cameraReader(emit:(value:Sample|null)=>void,notify:(message:stri
   catch(error){close();throw error}
   return {
     close,
-    invalidate(){lock.invalidate()},
+    invalidate(){
+      lock.invalidate();
+      // Retire any in-flight result from the previous geometry.
+      busy=false;started=-Infinity;snapshot.fill(0);
+    },
     get quality(){return lock.quality},
     get hint(){return lock.hint},
     choose(x:number,y:number){
@@ -299,6 +315,8 @@ export function cameraReader(emit:(value:Sample|null)=>void,notify:(message:stri
       // The video source has its own watchdog in startBrowser.
       if((busy && now-started>1200)||now-staleSince>3500)recover(now);
       if(stopped)return;
+      const ratio=video.videoHeight/video.videoWidth||9/16;
+      lock.setAspect(ratio);
       if(lock.requiresSelection){emit(null);return}
       coarse.drawImage(video,0,0,160,90);
       const data=coarse.getImageData(0,0,160,90).data;
@@ -311,7 +329,6 @@ export function cameraReader(emit:(value:Sample|null)=>void,notify:(message:stri
         busy=true;
         started=frameTime;
         snapshot.set(gray);
-        const ratio=video.videoHeight/video.videoWidth||9/16;
         const w=Math.min(256,Math.round(256/ratio)),h=Math.min(256,Math.round(256*ratio));
         if(fine.width!==w)fine.width=w;
         if(fine.height!==h)fine.height=h;

@@ -124,7 +124,7 @@ export async function startBrowser(
     state?.begin(ui?.faceLock?'face':'manual',restart);
     if(stopped)return;
     if(ui?.faceLock){
-      try{face=cameraReader(emit,ui.notify,fallback,ui.targetPolicy)}
+      try{face=cameraReader(emit,ui.notify,fallback,ui.targetPolicy,aspect||9/16)}
       catch(error){fallback(error);return}
       if(stopped)face.close();
       else ui.choose=face.choose;

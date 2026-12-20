@@ -394,3 +394,31 @@ test('4 Hz jumps need a second consistent frame and expire after a stall',()=>{
   m.push(jump,3250);
   assert.ok(m.read(3250).x>0);
 });
+
+test('selection radius measures vertical distance in image widths across orientations',()=>{
+  for(const ratio of [9/16,3/4,1,16/9]){
+    const lock=new FaceLock('locked');
+    lock.setAspect(ratio);
+    lock.choose(.5,.5,0);
+    lock.observe([{...box,y:.5+.13/ratio}],10);
+    assert.equal(lock.hint,undefined);
+    lock.observe([{...box,y:.5+.1/ratio}],20);
+    assert.equal(lock.hint,'confirming');
+    lock.setAspect(2);
+    assert.equal(lock.hint,undefined);
+    assert.equal(lock.requiresSelection,true);
+  }
+});
+
+test('rotation discards pending detections and does not revive a locked player',()=>{
+  const lock=new FaceLock('locked'),g=frame();
+  lock.observe([box],0,g);
+  lock.setAspect(3/4);
+  lock.observe([box],50,g);
+  assert.equal(lock.read(g,60),null);
+  lock.observe([box],100,g);
+  assert.ok(lock.read(g,110));
+  lock.setAspect(16/9);
+  assert.ok(lock.requiresSelection);
+  assert.equal(lock.read(g,120),null);
+});
