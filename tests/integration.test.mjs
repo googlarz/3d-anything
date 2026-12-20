@@ -88,6 +88,15 @@ test('Three.js camera starts offline, smooths between video ticks and releases t
     view.push({x:.45,y:.5,span:.115,yaw:0},510);
     const a=view.update(517),b=view.update(534);
     assert.ok(a.x>0&&b.x>a.x);
+    assert.throws(()=>view.selectTarget(NaN,.5),RangeError);
+    assert.throws(()=>view.selectTarget(.5,1.1),RangeError);
+    assert.ok(view.ready);
+    assert.equal(view.selectTarget(.42,.55),true);
+    assert.equal(view.ready,false);
+    assert.equal(view.update(550).x,0);
+    assert.equal(view.status,'searching');
+    assert.equal(workers,1);
+    assert.equal(stops,0);
     assert.equal(view.trackingMode,'face');
     view.reacquire();
     assert.equal(view.ready,false);
@@ -96,6 +105,7 @@ test('Three.js camera starts offline, smooths between video ticks and releases t
     assert.equal(callbacks,1);
     view.stop();
     assert.equal(view.status,'idle');
+    assert.equal(view.selectTarget(.5,.5),false);
     assert.equal(workers,0);
     assert.equal(stops,1);
     assert.equal(callbacks,0);

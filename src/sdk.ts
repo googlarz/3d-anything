@@ -31,10 +31,12 @@ export function spatialize(options:SpatialOptions){
   const owner=cameraOwner(camera);
   let stream:AbortController|undefined,disposed=false;
   function check(){if(disposed)throw Error('Controller disposed')}
+  let controls:Parameters<typeof startBrowser>[4];
   let starting:Promise<void>|undefined;
   function stop(){starting=undefined;
     const previous=stream;
     stream=undefined;
+    controls=undefined;
     display=new DisplayMotion();
     motion=new Motion(options.frameAspect,true,options.calibration||undefined);
     previous?.abort();
@@ -49,6 +51,17 @@ export function spatialize(options:SpatialOptions){
     get confidence(){return tracking.confidence},
     onTrackingChange:tracking.onTrackingChange,
     reacquire(){check();motion.reset();tracking.reacquire()},
+    /** Select a region in unmirrored source coordinates without reopening capture. */
+    selectTarget(x:number,y:number){
+      check();
+      if(!Number.isFinite(x)||!Number.isFinite(y)||x<0||x>1||y<0||y>1)
+        throw RangeError('Expected normalized video coordinates');
+      if(!controls?.choose||tracking.trackingMode!=='face')return false;
+      motion.reset();
+      display.reset();
+      controls.choose(x,y);
+      return true;
+    },
     get ready(){return motion.ready},
     get estimatedDistance(){return motion.estimatedDistance},
     async start(){
@@ -76,7 +89,7 @@ export function spatialize(options:SpatialOptions){
             motion.push(sample && fixedDepth?{...sample,span:.115}:sample,time,performance.now());
           },err=>{
             if(stream===session){stop();options.onError?.(err)}
-          },session.signal,options.assets,{
+          },session.signal,options.assets,controls={
             video,tracking,targetPolicy:options.targetPolicy,onAspect:()=>{motion=setup()},local:mode!=='mediapipe',faceLock:mode==='face'||mode==='auto',automatic:mode==='auto',
             onFallback:()=>{manual=true;motion=setup()},
             notify:message=>{if(options.onStatus)deliver(options.onStatus,message,options.onError)}

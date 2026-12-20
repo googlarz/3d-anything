@@ -128,7 +128,13 @@ export async function startBrowser(
       try{face=cameraReader(emit,ui.notify,fallback,ui.targetPolicy,aspect||9/16)}
       catch(error){fallback(error);return}
       if(stopped)face.close();
-      else ui.choose=face.choose;
+      else ui.choose=(x,y)=>{
+        if(stopped||!face)return;
+        face.choose(x,y);
+        clearTimeout(freshness);
+        freshness=undefined;
+        state?.begin('face',restart);
+      };
       return;
     }
     local = localReader();

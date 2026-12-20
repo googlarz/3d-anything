@@ -144,3 +144,9 @@ The SDK and DOM controller expose `captureToCallbackP95Ms` over the last 120 val
 External trackers may call `view.push(sample, captureMs, arrivalMs)` with both times in the same monotonic clock as `view.update(nowMs)`. Omit arrival time when capture timing is unknown. Sustained delivery delay extends the prediction fade by up to 80 ms. The displacement limit remains 28.5 mm per lateral axis. Camera adapters supply timing automatically when available.
 
 In standalone Player lock, a click constrains the region until a successful live match, another click or a reset. After rotation, select again or press R. This is a geometric constraint, not identity recognition.
+
+### Selecting a player from Three.js
+
+After `await view.start()`, call `view.selectTarget(x, y)` on a controller returned by `spatialize`. Use normalized coordinates in the original video (top left is 0,0). For a mirrored preview use `1 - x` after accounting for any crop or letterboxing.
+
+The call returns true when local face tracking accepts the region. Wait for `view.ready` before assuming calibration has finished. Selecting resets pose, calibration and session diagnostics without reopening the camera. It returns false while stopped or in manual or MediaPipe mode. Invalid coordinates throw RangeError. Use `targetPolicy: 'locked'` to prevent automatic handoff after loss.

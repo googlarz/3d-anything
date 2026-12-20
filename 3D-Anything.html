@@ -147,7 +147,7 @@ body:is(:fullscreen,.focus) #leave{display:flex}
   <button id="tour" aria-pressed="false">Play all scenes</button>
   <button id="clear" hidden>Remove model</button>
 </section>
-<footer><span id="hint" role="status">Move your pointer or drag to explore. Scroll to move closer.</span><span>v0.3.20</span></footer>
+<footer><span id="hint" role="status">Move your pointer or drag to explore. Scroll to move closer.</span><span>v0.3.21</span></footer>
 </main><script>(()=>{const modules={"./render.js":function(exports,require){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -1561,7 +1561,14 @@ async function startBrowser(onSample, onError, signal, assets = defaults, ui) {
             if (stopped)
                 face.close();
             else
-                ui.choose = face.choose;
+                ui.choose = (x, y) => {
+                    if (stopped || !face)
+                        return;
+                    face.choose(x, y);
+                    clearTimeout(freshness);
+                    freshness = undefined;
+                    state?.begin('face', restart);
+                };
             return;
         }
         local = (0, local_js_1.localReader)();
@@ -1803,11 +1810,13 @@ function spatialize(options) {
         if (disposed)
             throw Error('Controller disposed');
     }
+    let controls;
     let starting;
     function stop() {
         starting = undefined;
         const previous = stream;
         stream = undefined;
+        controls = undefined;
         display = new motion_js_1.DisplayMotion();
         motion = new motion_js_1.Motion(options.frameAspect, true, options.calibration || undefined);
         previous?.abort();
@@ -1822,6 +1831,18 @@ function spatialize(options) {
         get confidence() { return tracking.confidence; },
         onTrackingChange: tracking.onTrackingChange,
         reacquire() { check(); motion.reset(); tracking.reacquire(); },
+        /** Select a region in unmirrored source coordinates without reopening capture. */
+        selectTarget(x, y) {
+            check();
+            if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x > 1 || y < 0 || y > 1)
+                throw RangeError('Expected normalized video coordinates');
+            if (!controls?.choose || tracking.trackingMode !== 'face')
+                return false;
+            motion.reset();
+            display.reset();
+            controls.choose(x, y);
+            return true;
+        },
         get ready() { return motion.ready; },
         get estimatedDistance() { return motion.estimatedDistance; },
         async start() {
@@ -1854,7 +1875,7 @@ function spatialize(options) {
                             stop();
                             options.onError?.(err);
                         }
-                    }, session.signal, options.assets, {
+                    }, session.signal, options.assets, controls = {
                         video, tracking, targetPolicy: options.targetPolicy, onAspect: () => { motion = setup(); }, local: mode !== 'mediapipe', faceLock: mode === 'face' || mode === 'auto', automatic: mode === 'auto',
                         onFallback: () => { manual = true; motion = setup(); },
                         notify: message => {
