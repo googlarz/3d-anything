@@ -37,7 +37,7 @@ function showError(message:string){
   hint.textContent=message;
 }
 error.onclick=()=>error.hidden=true;
-const ui:{video:HTMLVideoElement;local:boolean;faceLock:boolean;notify:(msg:string)=>void;reset?:()=>void;choose?:(x:number,y:number)=>void}={
+const ui:{video:HTMLVideoElement;local:boolean;faceLock:boolean;automatic?:boolean;onFallback?:()=>void;notify:(msg:string)=>void;reset?:()=>void;choose?:(x:number,y:number)=>void}={
   video:el('feed') as HTMLVideoElement,local:false,faceLock:false,
   notify(msg){
     hint.textContent=msg;
@@ -52,19 +52,19 @@ type BridgeWindow = Window & {
 const host=window as BridgeWindow;
 const bridge=host.webkit?.messageHandlers?.vision;
 if(bridge){
-  provider.remove(3);provider.remove(2);provider.remove(1);
+  provider.remove(4);provider.remove(3);provider.remove(2);provider.remove(1);
   provider.title='Local Apple Vision';
 }else{
   if(!['localhost','127.0.0.1'].includes(location.hostname)||!document.querySelector('script[src]')||!/Mac/.test(navigator.platform))
     provider.remove(0);
-  provider.value=typeof Worker==='undefined'?'local':'face';
+  provider.value='auto';
 }
 function sourceInfo(){
-  const local=provider.value==='local'||provider.value==='face';
+  const local=['local','auto','face'].includes(provider.value);
   el('zoomLabel').hidden=!local;
   el('previewLabel').hidden=provider.value==='mac';
   hint.textContent=provider.value==='local'?'Manual target · Center your face in the guide, then hold still.':
-    provider.value==='face'?offlineMessage:
+    local?offlineMessage:
     provider.value==='web'?'MediaPipe downloads a model from Google and jsDelivr. Camera frames stay here.':
     'Apple Vision · Frames stay on this Mac. Look toward the camera to calibrate.';
 }
@@ -97,7 +97,7 @@ preview.onclick=e=>{
 ui.video.onloadedmetadata=()=>{
   if(ui.video.videoWidth&&ui.video.videoHeight){
     preview.style.aspectRatio=String(ui.video.videoWidth/ui.video.videoHeight);
-    if(session){motion=new Motion(ui.video.videoHeight/ui.video.videoWidth,true);resetGuide()}
+    if(session){motion=cameraMotion();resetGuide()}
   }
 };
 function setTour(value:boolean){
@@ -140,10 +140,16 @@ el('auto').onclick=()=>{
   pointer=home();
   autoplay(next);
 };
+function cameraMotion(){
+  const ratio=ui.video.videoHeight/ui.video.videoWidth||9/16;
+  const manual=ui.local&&!ui.faceLock;
+  const aspect=provider.value==='mac' ? .75 : ratio;
+  return new Motion(aspect,true,manual?undefined:{fixedDepth:ui.local&&!depth.checked});
+}
 function recenter(){
   if(auto)autoplay(false);
   setTour(false);
-  motion.reset();
+  if(session)motion=cameraMotion();else motion.reset();
   pointer=home();
   rotation={x:0,y:0,scale:1};
   resetGuide();
@@ -302,7 +308,13 @@ button.onclick=async()=>{
   autoplay(false);
   session=new AbortController();
   const {signal}=session,mac=provider.value==='mac';
-  ui.faceLock=provider.value==='face';
+  ui.automatic=provider.value==='auto';
+  ui.faceLock=ui.automatic||provider.value==='face';
+  ui.onFallback=()=>{
+    if(signal.aborted)return;
+    motion=cameraMotion();resetGuide();continuity=new Continuity();
+    preview.classList.remove('selectable');preview.title='Manual target';
+  };
   ui.local=provider.value==='local'||ui.faceLock;
   preview.classList.toggle('selectable',ui.faceLock);
   preview.title=ui.faceLock?'Click a face to follow it':'Mirrored preview';
@@ -310,7 +322,7 @@ button.onclick=async()=>{
   continuity=new Continuity();
   monitor=new Monitor();
   tag('Starting camera','wait');
-  motion=new Motion(mac ? .75 : 9/16,true);
+  motion=cameraMotion();
   provider.disabled=true;button.classList.add('live');
   el('startLabel').textContent='Stop camera';
   hint.textContent='Allow camera access, then hold still facing the screen.';
@@ -343,7 +355,7 @@ button.onclick=async()=>{
         guide.classList.add('locked');
       }
     }else if(time-lastFace>140)guide.classList.remove('locked');
-    motion.push(s&&ui.local&&!depth.checked?{...s,span:.115}:s,time);
+    motion.push(s&&ui.local&&!ui.faceLock&&!depth.checked?{...s,span:.115}:s,time);
     if(motion.ready&&!ready){
       ready=true;
       hint.textContent=ui.faceLock?'Move left or right to explore. Click a face in the preview to select it.':
@@ -390,7 +402,7 @@ function frame(time:number){
     if(time-lastFace>700)tag('Looking for viewer','wait');
     else if(time-lastFace>180)tag('Holding position','wait');
     else if(!ready)tag('Calibrating','wait');
-    else tag('Tracking live');
+    else tag(ui.local&&!ui.faceLock?'Manual target':'Tracking live');
   }
   const report=monitor.tick(time);
   if(report&&!stats.hidden){
@@ -400,6 +412,8 @@ function frame(time:number){
       (session?'\n'+samples+' samples/s · '+(coverage??0)+'% valid\nLongest gap '+gap+' ms':'')+
       (total?'\nSession '+total.seconds+'s · '+total.validPercent+'% valid\nGaps >200ms '+total.gaps+' · max '+total.longestMs+'ms':'')+
       '\nXYZ cm  '+[pose.x,pose.y,pose.z].map(v=>(v*100).toFixed(1)).join('  ')+
+      (session?'\n'+(ui.faceLock?'Face lock':ui.local?'Manual target':provider.value==='mac'?'Apple Vision':'MediaPipe')+
+        (motion.estimatedDistance?' · ~'+Math.round(motion.estimatedDistance*100)+' cm neutral':''):'')+
       '\nRender scale '+draw.quality().toFixed(2)+'×';
   }
   requestAnimationFrame(frame);

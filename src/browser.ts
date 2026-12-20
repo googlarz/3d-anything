@@ -52,7 +52,7 @@ export async function startBrowser(
   onError: (e: Error) => void,
   signal: AbortSignal,
   assets: BrowserAssets = defaults,
-  ui?: {video: HTMLVideoElement; local:boolean; faceLock?:boolean; notify:(message:string)=>void; reset?:()=>void; choose?:(x:number,y:number)=>void},
+  ui?: {video: HTMLVideoElement; local:boolean; faceLock?:boolean; automatic?:boolean; onFallback?:()=>void; notify:(message:string)=>void; reset?:()=>void; choose?:(x:number,y:number)=>void},
 ): Promise<void> {
   if (signal.aborted) return;
   const policy=(document as Document & {permissionsPolicy?:{allowsFeature:(name:string)=>boolean};featurePolicy?:{allowsFeature:(name:string)=>boolean}});
@@ -69,19 +69,28 @@ export async function startBrowser(
   let warmup = 0;
   let lastFrame=0;
   let loading = false;
+  function fallback(error:unknown){
+    if(stopped)return;
+    if(!ui?.automatic)return fail(error);
+    ui.faceLock=false;
+    ui.choose=undefined;
+    ui.onFallback?.();
+    try{enableLocal()}catch(reason){fail(reason)}
+  }
   function enableLocal() {
     if (stopped) return;
     face?.close();
     face=undefined;
     if(ui?.faceLock){
-      face=cameraReader(onSample,ui.notify,fail);
+      try{face=cameraReader(onSample,ui.notify,fallback)}
+      catch(error){fallback(error);return}
       if(stopped)face.close();
       else ui.choose=face.choose;
       return;
     }
     local = localReader();
     warmup = performance.now() + 1200;
-    ui?.notify('Center your face inside the guide and hold still. Recenter to retry.');
+    ui?.notify('Manual target · Center your face inside the guide and hold still. Recenter to retry.');
   }
   video.muted = true;
   video.playsInline = true;

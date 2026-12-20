@@ -3,9 +3,9 @@
 import {Worker} from 'node:worker_threads';
 import {setTimeout as wait} from 'node:timers/promises';
 import {detectorCode} from '../dist/worker-data.js';
-import {FaceLock} from '../dist/fusion.js';
+import {FaceLock,DetectionBudget} from '../dist/fusion.js';
 import {Motion, DisplayMotion} from '../dist/motion.js';
-import {denoise} from '../dist/denoise.js';
+import {denoise,liftShadows} from '../dist/denoise.js';
 import {portrait} from '../tests/portrait.mjs';
 
 const seconds=Number(process.argv[2]??60);
@@ -22,12 +22,13 @@ const worker=new Worker(`
   ${detectorCode}
   parentPort.on('message', data=>self.onmessage({data}));
 `,{eval:true});
-const lock=new FaceLock(),motion=new Motion(9/16,true),display=new DisplayMotion();
+const budget=new DetectionBudget(),lock=new FaceLock(),motion=new Motion(9/16,true),display=new DisplayMotion();
 const full=new Uint8Array(256*144),raw=new Uint8Array(160*90),gray=new Uint8Array(raw.length);
 let snapshot,started=-Infinity,runs=0,stale=0,blank=0,falseHits=0,visible=0,misses=0;
 let consecutive=0,worst=0,valid=0,peak=0,prior,frame=0,sample=0;
 const start=performance.now();
 worker.on('message',({faces,time})=>{
+  budget.record(performance.now()-time);
   if(performance.now()-time<=220)lock.observe(faces,time,snapshot);
   else stale++;
   snapshot=undefined;
@@ -43,7 +44,7 @@ try{
       if(dim)for(let i=0;i<full.length;i++)full[i]=Math.max(0,Math.round(.48*full[i]+noise()));
       for(let y=0;y<90;y++)for(let x=0;x<160;x++)
         raw[y*160+x]=full[Math.floor(y*1.6)*256+Math.floor(x*1.6)];
-      const s=lock.read(denoise(raw,160,90,gray),t);
+      const s=lock.read(liftShadows(denoise(raw,160,90,gray)),t);
       if(hidden){blank++;if(s)falseHits++}
       else{
         visible++;
@@ -51,7 +52,7 @@ try{
         else{misses++;worst=Math.max(worst,++consecutive)}
       }
       motion.push(s&&{...s,span:.115},t);
-      if(!snapshot&&t-started>=lock.detectionInterval){
+      if(!snapshot&&t-started>=budget.interval(lock.detectionInterval)){
         snapshot=gray.slice();
         started=t;
         const pixels=new Uint8ClampedArray(full.length*4);

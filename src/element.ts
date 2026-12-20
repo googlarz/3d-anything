@@ -25,6 +25,8 @@ type Capture = {
   video: HTMLVideoElement;
   local: true;
   faceLock:boolean;
+  automatic:boolean;
+  onFallback():void;
   notify(message: string): void;
   reset?(): void;
 };
@@ -233,7 +235,7 @@ export function defineThreeDAnything(): void {
       this.preview.replaceChildren(video);
       this.preview.hidden = false;
       const capture: Capture = this.capture = {
-        video, local: true, faceLock:typeof Worker!=='undefined',
+        video, local: true, faceLock:true,automatic:true,onFallback:()=>this.motion.reset(),
         notify: message => {
           if (!session.signal.aborted) this.status.textContent = message;
         },

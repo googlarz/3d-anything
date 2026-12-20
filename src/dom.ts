@@ -54,7 +54,7 @@ export function createController(surface:HTMLElement, onError?:(error:Error)=>vo
       try{
         await startBrowser(s=>motion.push(s&&{...s,span:.115},performance.now()),
           error=>{if(session===owner){stop();onError?.(error)}},owner.signal,undefined,
-          {video,local:true,faceLock:true,notify(){}});
+          {video,local:true,faceLock:true,automatic:true,onFallback:()=>motion.reset(),notify(){}});
         if(session===owner)wake();
       }catch(error){if(session===owner)stop();throw error}
     },

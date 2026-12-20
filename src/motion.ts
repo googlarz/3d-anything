@@ -1,9 +1,16 @@
 /** Unmirrored image coordinates, x/width, y/height, eye span/width, yaw in radians. */
 export type Sample = { x: number; y: number; span: number; yaw: number };
 
+/** Approximate pinhole model. Use the horizontal FOV of the actual video crop. */
+export interface Calibration {
+  horizontalFovDeg?:number;
+  eyeSeparationMm?:number;
+  fixedDepth?:boolean;
+}
+
 type Eye = { x: number; y: number; z: number };
 const home = { x: 0, y: 0, z: 0.60 };
-const assumedEyeSpan = 0.063;
+
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 
@@ -29,7 +36,18 @@ export class Motion {
   private lastRaw?: {x:number;y:number;span:number};
   private recovery=0;
 
-  constructor(frameHeightOverWidth = 9 / 16, private readonly continuous=false) {
+  private distance=home.z;
+  private readonly eyeSpan:number;
+  private readonly focal:number;
+  private readonly fixedDepth:boolean;
+
+  constructor(frameHeightOverWidth = 9 / 16, private readonly continuous=false, calibration?:Calibration) {
+    const fov=calibration?.horizontalFovDeg??65;
+    this.eyeSpan=(calibration?.eyeSeparationMm??63)/1000;
+    if(!(fov>=25&&fov<=130&&this.eyeSpan>=.035&&this.eyeSpan<=.09))
+      throw RangeError('Check horizontal field of view and eye separation');
+    this.focal=calibration?1/(2*Math.tan(fov*Math.PI/360)):0;
+    this.fixedDepth=!!calibration?.fixedDepth;
     if (!Number.isFinite(frameHeightOverWidth) || frameHeightOverWidth <= 0) {
       throw new RangeError('Expected positive frame height / width');
     }
@@ -38,7 +56,10 @@ export class Motion {
 
   get ready(): boolean { return this.baseline !== undefined; }
 
+  get estimatedDistance(){return this.ready&&this.focal?this.distance:null}
+
   reset(): void {
+    this.distance=home.z;
     this.baseline = undefined;
     this.candidates = [];
     this.latest = this.seen = -Infinity;
@@ -62,9 +83,9 @@ export class Motion {
 
     // Undo foreshortening before estimating distance. Use an approximate pinhole
     // model referenced to the image centre, then subtract the neutral offset.
-    const span = sample.span / Math.cos(sample.yaw);
-    const x = (0.5 - sample.x) * assumedEyeSpan / span;
-    const y = (0.5 - sample.y) * this.aspect * assumedEyeSpan / span;
+    const span = (this.fixedDepth && this.baseline) ? this.baseline.span : sample.span / Math.cos(sample.yaw);
+    const x = (0.5 - sample.x) * this.eyeSpan / span;
+    const y = (0.5 - sample.y) * this.aspect * this.eyeSpan / span;
     if (!this.baseline) {
       if (Math.abs(sample.yaw) > 0.25) {
         this.candidates = [];
@@ -95,6 +116,10 @@ export class Motion {
           y: median(this.candidates.map(p => p.y)),
           span: median(this.candidates.map(p => p.span)),
         };
+        if(this.focal){
+          this.distance=clamp(this.eyeSpan*this.focal/this.baseline.span,.32,1.1);
+          this.eye={...home,z:this.distance};
+        }
         this.initial=[];
         this.candidates = [];
       }
@@ -136,7 +161,7 @@ export class Motion {
     this.eye = {
       x: follow(prior.x, clamp(x - this.baseline.x, -0.35, 0.35), 1.2),
       y: follow(prior.y, clamp(y - this.baseline.y, -0.25, 0.25), 1.2),
-      z: follow(prior.z, clamp(home.z * this.baseline.span / span, 0.28, 1.2), 0.9),
+      z: follow(prior.z, clamp(this.distance * this.baseline.span / span, 0.28, 1.2), 0.9),
     };
     if(this.continuous){
       // A missed frame should not immediately change the prediction window.
@@ -179,7 +204,7 @@ export class Motion {
     return {
       x: mix(this.eye.x, home.x, blend),
       y: mix(this.eye.y, home.y, blend),
-      z: mix(this.eye.z, home.z, blend),
+      z: mix(this.eye.z, this.distance, blend),
     };
   }
 }

@@ -87,7 +87,7 @@ test('camera profiles reduce low-speed jitter and hold less lag in a moving targ
 test('tilt detector returns unrotated coordinates',()=>{
   const image=portrait(new Uint8Array(256*144).fill(65),128,72,65);
   const detector=new TiltAwareFaces();
-  for(const angle of [-.49,.49]){
+  for(const angle of [-.49,.49,-.80,.80]){
     const c=Math.cos(angle),s=Math.sin(angle);
     const rotated=new Uint8Array(image.length).fill(65);
     for(let i=0;i<image.length;i++){
@@ -95,7 +95,7 @@ test('tilt detector returns unrotated coordinates',()=>{
       const x=Math.round(128+c*a-s*b),y=Math.round(72+s*a+c*b);
       if(x>=0&&x<256&&y>=0&&y<144)rotated[i]=image[y*256+x];
     }
-    const face=detector.detect(rotated,256,144)[0];
+    const face=detector.detect(rotated,256,144)[0]??detector.detect(rotated,256,144)[0];
     assert.ok(face&&Math.hypot(face.x*256-94,face.y*144-63)<6);
   }
 });
@@ -214,4 +214,45 @@ test('low frame rate prediction remains bounded and expires after a sudden stop'
   assert.equal(m.read(5000).x,0);
   m.reset();
   assert.equal(m.read(5100).x,0);
+});
+
+import {DetectionBudget} from '../dist/fusion.js';
+import {liftShadows} from '../dist/denoise.js';
+test('distance calibration uses median eye span and the supplied horizontal FOV',()=>{
+  const m=new Motion(.75,true,{horizontalFovDeg:90,eyeSeparationMm:64,fixedDepth:true});
+  const sample={...base,span:.05};
+  for(let i=0;i<15;i++)m.push({...sample,span:i===3?.052:.05},i*33);
+  assert.ok(Math.abs(m.estimatedDistance-.64)<1e-6);
+  for(let i=15;i<60;i++)m.push({...sample,span:.08},i*33);
+  assert.ok(Math.abs(m.read(2000).z-.64)<1e-6);
+  m.reset();
+  assert.equal(m.estimatedDistance,null);
+  assert.throws(()=>new Motion(.75,true,{horizontalFovDeg:0}),RangeError);
+});
+test('depth follows the viewer, compensates for yaw and returns to calibrated neutral',()=>{
+  const m=new Motion(.75,true,{horizontalFovDeg:90,eyeSeparationMm:64});
+  for(let i=0;i<15;i++)m.push({...base,span:.05},i*33);
+  for(let i=15;i<50;i++)m.push({...base,span:.05*Math.cos(.6),yaw:.6},i*33);
+  assert.ok(Math.abs(m.read(1650).z-.64)<1e-6);
+  for(let i=50;i<100;i++)m.push({...base,span:.08},i*33);
+  assert.ok(Math.abs(m.read(3300).z-.4)<.002);
+  assert.ok(Math.abs(m.read(5400).z-.64)<1e-6);
+});
+test('low-light gain leaves blank noise alone and bounds amplification',()=>{
+  const blank=Uint8Array.from({length:400},(_,i)=>24+i%6);
+  assert.deepEqual(liftShadows(blank.slice()),blank);
+  const dim=Uint8Array.from({length:400},(_,i)=>20+30*(i%2));
+  assert.equal(liftShadows(dim)[1],100);
+  const bright=dim.map(v=>v+80);
+  assert.deepEqual(liftShadows(bright.slice()),bright);
+});
+test('detector load control preserves confirmation and recovers when CPU pressure drops',()=>{
+  const b=new DetectionBudget();
+  for(let i=0;i<25;i++)b.record(110);
+  assert.equal(b.interval(30),30);
+  assert.equal(b.interval(78),165);
+  assert.equal(b.interval(330),600);
+  for(let i=0;i<18;i++)b.record(8);
+  assert.equal(b.interval(78),78);
+  assert.equal(b.interval(330),330);
 });

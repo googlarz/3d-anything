@@ -57,6 +57,29 @@ export class Patch {
   }
   private pending?: Match;
   private lost = 0;
+  private lostPreview?: Uint8Array;
+  private lastSweep = -1;
+  private quietFrame = false;
+
+  // Sample a coarse thumbnail only while tracking is lost. A visible change
+  // can trigger the next search early. It never counts as a face match.
+  private searchDue(gray:Uint8Array){
+    if(!this.lostPreview)this.lostPreview=new Uint8Array(width*height/16);
+    let changed=0,i=0;
+    for(let y=0;y<height-2;y+=4)for(let x=0;x<width;x+=4){
+      const value=gray[y*width+x];
+      if(Math.abs(this.lostPreview[i]-value)>14)changed++;
+      this.lostPreview[i++]=value;
+    }
+    const age=this.lost-this.lastSweep;
+    const returned=this.quietFrame && changed>i*.035;
+    this.quietFrame=changed<=i*.035;
+    if(age>=3 || (age>=1 && this.lost>=2 && returned && !this.pending)){
+      this.lastSweep=this.lost;
+      return true;
+    }
+    return false;
+  }
   private offsets = new Map<number, Int16Array>();
 
   private capture(gray: Uint8Array) {
@@ -314,8 +337,8 @@ export class Patch {
           : this.anchors(gray, pending, true) ?? match;
       }
       // Full-frame searches are only needed after sustained loss.
-      if (match.angle === undefined && this.lost % 3 === 2 &&
-          (match.score < threshold || !this.visible(gray, match))) {
+      if (match.angle === undefined &&
+          (match.score < threshold || !this.visible(gray, match)) && this.searchDue(gray)) {
         match = this.recover(gray, rough) ?? match;
       }
     }
@@ -336,6 +359,9 @@ export class Patch {
     }
     this.pending = undefined;
     this.lost = 0;
+    this.lastSweep = -1;
+    this.quietFrame=false;
+    this.lostPreview?.fill(0);
     this.last = match;
     return { x: match.x / width, y: match.y / height, span: 0.115 * match.scale, yaw: 0 };
   }

@@ -173,13 +173,14 @@ export class TiltAwareFaces {
   private detector=new Faces();
   private rotated=new Uint8Array(0);
   private direction=1;
+  private wide=false;
 
   detect(gray:Uint8Array,w:number,h:number):Face[]{
     const primary=this.detector.detect(gray,w,h);
     if(primary.length||w<32||h<32)return primary;
     if(this.rotated.length!==gray.length)this.rotated=new Uint8Array(gray.length);
     for(const direction of [this.direction,-this.direction]){
-      const angle=direction*Math.PI/8;
+      const angle=direction*(this.wide?Math.PI/4:Math.PI/8);
       const c=Math.cos(angle),s=Math.sin(angle);
       const cx=(w-1)/2,cy=(h-1)/2;
       for(let y=0;y<h;y++){
@@ -202,6 +203,8 @@ export class TiltAwareFaces {
         })).filter(f=>f.x>0&&f.x<1&&f.y>0&&f.y<1);
       }
     }
+    // Alternate tilt ranges after a miss without adding scans per frame.
+    this.wide=!this.wide;
     return [];
   }
 }

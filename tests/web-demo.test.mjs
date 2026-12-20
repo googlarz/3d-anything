@@ -68,7 +68,7 @@ test('offline HTML starts camera, locks on, bridges loss and reacquires in the s
     AbortController,setTimeout,clearTimeout,devicePixelRatio:1,
   };
   runInNewContext(source,env);
-  assert.equal(element('provider').value,'face');
+  assert.equal(element('provider').value,'auto');
   assert.equal(cameras,0);
   await element('start').onclick();
   try{

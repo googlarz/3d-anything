@@ -1,0 +1,37 @@
+# 3D Anything 0.3.9
+
+This cumulative release covers the tracking roadmap since 0.3.0. The numbers below identify milestones included together in 0.3.9.
+
+| Milestone | Behaviour |
+| --- | --- |
+| 0.3.1 | Damping for stationary noise and single-sample jump rejection. |
+| 0.3.2 | Estimate frame period from recent measurements and adapt prediction for slow cameras. |
+| 0.3.3 | Apply bounded gain to dim, sufficiently textured frames after spatial denoising. |
+| 0.3.4 | Retry tilted faces at ±22.5° and ±45° on alternating misses. Compensate for yaw when a landmark provider reports it. |
+| 0.3.5 | Hold through short gaps, keep a continuous patch match, confirm jumps and recover a stalled detector once. |
+| 0.3.6 | Estimate the neutral eye distance on calibration and recenter. |
+| 0.3.7 | Use velocity and limited acceleration compensation, stop prediction by 120 ms and cap displacement per axis at 28.5 mm. |
+| 0.3.8 | Space out costly worker scans while keeping the patch tracker at camera cadence. Adapt drawing resolution using frame time. |
+| 0.3.9 | Auto prefers local face detection and can switch to a centre patch without opening another stream. Native bridge windows use Vision. MediaPipe requires an explicit selection or custom assets. |
+
+## Calibration
+
+In the playground press M for the active mode and estimated neutral distance. Recenter while facing forward. With Track depth off, the view retains the calibrated distance. A single RGB camera cannot determine absolute scale independently. The face detector approximates eye separation from box width, which is less accurate than landmarks. Strong rotations, full occlusion, multiple viewers and changing camera crops can still cause errors.
+
+For the Three.js controller, set these options to match the video crop and viewer. The numbers are illustrative.
+
+```ts
+const view = spatialize({
+  camera, width: 0.32, height: 0.18,
+  tracking: 'auto',
+  calibration: {horizontalFovDeg: 65, eyeSeparationMm: 63},
+  trackDepth: true,
+  onStatus: console.log
+});
+```
+
+Read `view.estimatedDistance` in metres after calibration. It is null before calibration or in manual mode. Use `calibration: false` for the previous 60 cm reference. The estimate is bounded to 32–110 cm. With fixed depth the reference remains stable through box-size noise. For low-level input, pass calibration as the third Motion constructor parameter.
+
+## Validation
+
+Run `npm test`, `npm run bench` and `node scripts/worker-soak.mjs 90 15 dim`. These tests use synthetic motion and images. Check actual device frame rate, sensor-to-display latency and tracking coverage separately. No 60 FPS, 50 ms or 99% hardware guarantee is implied.

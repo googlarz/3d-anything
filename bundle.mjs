@@ -15,12 +15,12 @@ function link(ids,main){
 const worker=link(['faces','cascade','denoise'],`
   const {TiltAwareFaces}=load('./faces.js');
   const detector=new TiltAwareFaces();
-  const {denoise}=load('./denoise.js');
+  const {denoise,liftShadows}=load('./denoise.js');
   let gray=new Uint8Array(256*144),clean=new Uint8Array(gray.length);
   self.onmessage=({data:{pixels,time,w,h}})=>{
     if(gray.length!==w*h){gray=new Uint8Array(w*h);clean=new Uint8Array(w*h)}
     for(let i=0;i<gray.length;i++)gray[i]=(pixels[4*i]+2*pixels[4*i+1]+pixels[4*i+2])/4;
-    self.postMessage({faces:detector.detect(denoise(gray,w,h,clean),w,h),time});
+    self.postMessage({faces:detector.detect(liftShadows(denoise(gray,w,h,clean)),w,h),time});
   };`);
 writeFileSync('dist/worker-data.js','export const detectorCode='+JSON.stringify(worker)+';\n');
 const shared=['render','scenes','index','core','motion','browser','sdk','local','glb','element','fusion','worker-data','denoise'];

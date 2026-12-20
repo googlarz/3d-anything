@@ -170,3 +170,12 @@ test('does not jump to a stationary lookalike visible during calibration', () =>
   for (let i = 0; i < 5 && !sample; i++) sample = p.read(scene(-32));
   check(sample, -32, 0);
 });
+
+test('after a quiet occlusion the returning pattern triggers early search and still requires confirmation',()=>{
+  const p=new Patch();
+  check(p.read(portrait()),0,0);
+  const blank=new Uint8Array(160*90).fill(50);
+  for(let i=0;i<9;i++)assert.equal(p.read(blank),null);
+  assert.equal(p.read(portrait(28,0)),null);
+  check(p.read(portrait(29,0)),29,0);
+});

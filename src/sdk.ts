@@ -1,5 +1,5 @@
 import {applyThreeCamera, type ThreeCamera} from './core.js';
-import {Motion,DisplayMotion,type Sample} from './motion.js';
+import {Motion,DisplayMotion,type Calibration,type Sample} from './motion.js';
 import {startBrowser,type BrowserAssets} from './browser.js';
 
 interface Camera extends ThreeCamera {
@@ -15,7 +15,8 @@ export interface SpatialOptions {
   width:number;
   height:number;
   assets?:BrowserAssets;
-  tracking?:'face'|'manual'|'mediapipe';
+  calibration?:Calibration|false;
+  tracking?:'auto'|'face'|'manual'|'mediapipe';
   /** Enable approximate distance from face size for offline tracking. */
   trackDepth?:boolean;
   smoothing?:'fast'|'smooth'|'steady';
@@ -27,7 +28,7 @@ export interface SpatialOptions {
 /** One controller per camera. Call update immediately before the host renders. */
 export function spatialize(options:SpatialOptions){
   const {camera}=options;
-  let motion=new Motion(options.frameAspect,true);
+  let motion=new Motion(options.frameAspect,true,options.calibration||undefined);
   let display=new DisplayMotion();
   const smooth={fast:.65,smooth:1.15,steady:1.55};
   const p={...camera.position}, q=camera.quaternion;
@@ -40,29 +41,34 @@ export function spatialize(options:SpatialOptions){
     stream?.abort();
     stream=undefined;
     display=new DisplayMotion();
-    motion=new Motion(options.frameAspect,true);
+    motion=new Motion(options.frameAspect,true,options.calibration||undefined);
   }
   return {
     get ready(){return motion.ready},
+    get estimatedDistance(){return motion.estimatedDistance},
     async start(){
       check();
       if(stream)return;
       const session=stream=new AbortController();
       try{
         const video=document.createElement('video');
-        const mode=options.tracking??(options.assets?'mediapipe':typeof Worker==='undefined'?'manual':'face');
-        motion.reset();
+        const mode=options.tracking??(options.assets?'mediapipe':'auto');
+        let manual=mode==='manual';
+        const setup=()=>new Motion(options.frameAspect??(video.videoHeight/video.videoWidth||9/16),true,
+          manual||options.calibration===false?undefined:{fixedDepth:mode!=='mediapipe'&&!options.trackDepth,...options.calibration});
+        motion=setup();
         video.onloadedmetadata=()=>{
           if(stream===session && video.videoWidth && video.videoHeight)
-            motion=new Motion(options.frameAspect??video.videoHeight/video.videoWidth,true);
+            motion=setup();
         };
         await startBrowser(sample=>{
-          const fixedDepth=mode!=='mediapipe' && !options.trackDepth;
+          const fixedDepth=(manual||options.calibration===false)&&mode!=='mediapipe'&&!options.trackDepth;
           motion.push(sample && fixedDepth?{...sample,span:.115}:sample,performance.now());
         },err=>{
           if(stream===session){stop();options.onError?.(err)}
         },session.signal,options.assets,{
-          video,local:mode!=='mediapipe',faceLock:mode==='face',
+          video,local:mode!=='mediapipe',faceLock:mode==='face'||mode==='auto',automatic:mode==='auto',
+          onFallback:()=>{manual=true;motion=setup()},
           notify:message=>options.onStatus?.(message)
         });
       }catch(e){if(stream===session)stop();throw e}

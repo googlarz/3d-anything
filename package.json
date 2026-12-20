@@ -1,6 +1,6 @@
 {
   "name": "3d-anything",
-  "version": "0.3.0",
+  "version": "0.3.9",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -22,6 +22,7 @@
     "ELEMENT.md",
     "BROWSER.md",
     "THIRD_PARTY_NOTICES",
+    "CHANGELOG.md",
     "INTEGRATIONS.md",
     "dist/*.d.ts"
   ],

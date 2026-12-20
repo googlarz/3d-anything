@@ -1,12 +1,14 @@
-# 3D Anything 0.3.0
+# 3D Anything 0.3.9
 
-[Open live demo](https://googlarz.github.io/3d-anything/) · [Integration examples](INTEGRATIONS.md) · [Download standalone demo](https://github.com/googlarz/3d-anything/releases/download/v0.3.0/3D-Anything.html)
+[Open live demo](https://googlarz.github.io/3d-anything/) · [Integration examples](INTEGRATIONS.md) · [Download standalone demo](https://github.com/googlarz/3d-anything/releases/download/v0.3.9/3D-Anything.html)
 
 A single-viewer head-coupled perspective prototype. Move sideways to reveal surfaces behind an occluder. Objects on the physical screen plane stay fixed. Both eyes see the same image.
 
+[Tracking changes and calibration](CHANGELOG.md)
+
 ## Try it
 
-**Offline web demo** — download `3D-Anything.html` and open it directly in a modern desktop browser with WebGL 2 and local camera support. Use a separate window if an embedded preview blocks permission. Choose **Start camera**, allow video and face the centre briefly. Move sideways about 10 cm. Select **Recenter** after moving your chair. The default **Face lock** runs locally in a worker. It needs permission to start a blob worker. If unavailable, choose **Manual target** and centre yourself before calibration. The demo releases the camera when hidden or stopped.
+**Offline web demo** — download `3D-Anything.html` and open it directly in a modern desktop browser with WebGL 2 and local camera support. Use a separate window if an embedded preview blocks permission. Choose **Start camera**, allow video and face the centre briefly. Move sideways about 10 cm. Select **Recenter** after moving your chair. The default **Auto** runs Face lock in a local worker. If a worker cannot run, it switches to Manual target in the same camera session. Centre yourself in the guide. Manual target tracks texture and can follow the background. The native bridge uses Apple Vision. The demo releases the camera when hidden or stopped.
 
 **Motion** — start with **Smooth**. Choose **Steady** for extra damping or **Fast** for quicker response. Leave **Track depth** off for a stable distance. Click a face in the mirrored preview to select a viewer. The tracker matches regions of the image and can switch viewers after a full occlusion. It briefly holds the last pose through missing samples, then eases home. This does not imply continuous detection. Press M for frame rate, frame interval p95, valid sample rate and longest gap in each reporting window. The session totals start at the first valid sample. A gap counts once when more than 200 ms pass between valid samples, including an ongoing gap. Valid percentage measures received samples, so a stalled camera can still show 100% alongside a long gap. These describe frame delivery and sample availability, not sensor latency or identity.
 
@@ -33,7 +35,7 @@ renderer.setAnimationLoop(() => {
 // When unmounting, stop your render loop and call view.dispose().
 ```
 
-Camera tracking defaults to offline face lock when workers are available. Set `tracking` to `'face'`, `'manual'` or `'mediapipe'`. Providing custom `assets` selects MediaPipe if tracking is unspecified. The camera accepts `smoothing` values `'fast'`, `'smooth'` (default) or `'steady'`. Set `trackDepth: true` to estimate offline depth. Use `onStatus` for setup hints.
+Camera tracking defaults to offline face lock when workers are available. Set `tracking` to `'auto'`, `'face'`, `'manual'` or `'mediapipe'`. Providing custom `assets` selects MediaPipe if tracking is unspecified. The camera accepts `smoothing` values `'fast'`, `'smooth'` (default) or `'steady'`. Set `trackDepth: true` to estimate offline depth. Use `onStatus` for setup hints.
 
 Pass the displayed canvas dimensions in metres. Update the options object's width and height after resize. Run update after any controls or projection changes. An existing camera framing will change. Dispose restores the initial pose and matrices. The SDK takes no ownership of your renderer or its animation loop.
 
@@ -42,7 +44,7 @@ For custom input, omit start() and feed view.push({x,y,span,yaw}, performance.no
 ## Scope and verification
 
 - The demo uses WebGL 2 and generated meshes. Three integration is structurally typed and tested against a camera double.
-- Motion estimates distance relative to 60 cm and assumes a 63 mm eye span. The demo uses a nominal viewport. It does not measure monitor size, window offset or camera intrinsics. No multi-viewer support.
+- The playground and spatialize camera estimate a neutral distance using an assumed 65° horizontal field of view and 63 mm eye separation. Manual target and unconfigured Motion use 60 cm. The demo uses a nominal viewport. It does not measure monitor size, window offset or camera intrinsics. No multi-viewer support.
 - Apple Vision processes frames on the Mac. Only numeric samples or null enter the web view. The optional local server sends these over loopback. In offline Face lock mode, a worker runs the face detector and the main thread matches small patches between detections. Neither path records video or requests audio.
 - Run `npm test` to compile, regenerate the standalone file and run synthetic tests. On macOS run `sh native/window.sh --build-only`, then `native/.build/tracker --self-test` and `native/.build/window --self-test`.
 - Hardware checklist: verify direction on all three axes, a stationary observer, face loss and recovery, camera light after stop, tab hiding, repeated starts, low light and a second observer. Measure actual end-to-end delay with high-speed video. FPS alone cannot establish latency.

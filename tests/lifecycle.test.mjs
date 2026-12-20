@@ -179,3 +179,25 @@ test('after play resolves, a stalled camera releases its track and reports an er
   assert.equal(frames.size,0);
   assert.equal(stream.track.stops,1);
 });
+
+test('automatic offline mode reuses the camera for a blocked worker, explicit face mode rejects',async t=>{
+  const {start,ui,replace,notices,video}=fixture(t);
+  replace('Worker',class{constructor(){throw Error('blocked')}});
+  const first=camera();
+  let switched=0;
+  Object.assign(ui,{automatic:true,faceLock:true,onFallback(){switched++}});
+  const session=start(first);
+  await session.pending;
+  assert.equal(switched,1);
+  assert.equal(video.srcObject,first);
+  assert.equal(first.track.stops,0);
+  assert.equal(ui.faceLock,false);
+  assert.match(notices.at(-1),/Manual target/);
+  session.abort();
+  assert.equal(first.track.stops,1);
+  Object.assign(ui,{automatic:false,faceLock:true});
+  const second=camera();
+  await assert.rejects(start(second).pending,/blocked/);
+  assert.equal(second.track.stops,1);
+  assert.equal(switched,1);
+});

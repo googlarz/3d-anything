@@ -1,4 +1,4 @@
-import {denoise} from './denoise.js';
+import {denoise,liftShadows} from './denoise.js';
 import {Patch} from './local.js';
 import type {Sample} from './motion.js';
 import {detectorCode} from './worker-data.js';
@@ -161,6 +161,20 @@ export class FaceLock {
   }
 }
 
+/** Avoid saturating one CPU core when a full scan is expensive.
+ * Preserve quick confirmation and full-rate patch tracking. */
+export class DetectionBudget {
+  private cost=0;
+  record(ms:number){
+    if(ms>0&&ms<=220)this.cost+=.25*(ms-this.cost);
+  }
+  interval(base:number){
+    if(base<=30)return base;
+    return base>=330?Math.max(base,Math.min(600,this.cost*7)):
+      Math.max(base,Math.min(165,this.cost*2));
+  }
+}
+
 interface Response {faces:Box[]; time:number}
 export function cameraReader(emit:(value:Sample|null)=>void,notify:(message:string)=>void,onFailure:(error:Error)=>void){
   const small=document.createElement('canvas');
@@ -179,7 +193,7 @@ export function cameraReader(emit:(value:Sample|null)=>void,notify:(message:stri
   }
   let worker=spawn(),lastRestart=-Infinity;
   let stopped=false, busy=false,started=-Infinity;
-  const lock=new FaceLock();
+  const lock=new FaceLock(),budget=new DetectionBudget();
   const snapshot=new Uint8Array(160*90);
   let staleSince=NaN;
   const raw=new Uint8Array(160*90),gray=new Uint8Array(160*90);
@@ -222,6 +236,7 @@ export function cameraReader(emit:(value:Sample|null)=>void,notify:(message:stri
       const now=performance.now();
       if(now-data.time<=220){
         staleSince=NaN;
+        budget.record(now-data.time);
         lock.observe(data.faces,data.time,snapshot);
       }else if(!Number.isFinite(staleSince))staleSince=now;
       snapshot.fill(0);
@@ -245,11 +260,11 @@ export function cameraReader(emit:(value:Sample|null)=>void,notify:(message:stri
       coarse.drawImage(video,0,0,160,90);
       const data=coarse.getImageData(0,0,160,90).data;
       for(let i=0;i<gray.length;i++)raw[i]=(data[4*i]+2*data[4*i+1]+data[4*i+2])/4;
-      denoise(raw,160,90,gray);
+      liftShadows(denoise(raw,160,90,gray));
       const sample=lock.read(gray,now);
       // Switch to the acquisition cadence as soon as the patch is lost,
       // even if the next periodic validation is still hundreds of ms away.
-      if(!busy && now-started>=lock.detectionInterval){
+      if(!busy && now-started>=budget.interval(lock.detectionInterval)){
         busy=true;
         started=now;
         snapshot.set(gray);
