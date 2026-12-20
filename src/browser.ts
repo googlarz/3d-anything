@@ -291,6 +291,7 @@ export async function startBrowser(
     if (stopped) return;
     clearTimeout(timer);
     geometry();
+    if (stopped) return;
     if (ui?.local) {
       ui.reset = restart;
       enableLocal();

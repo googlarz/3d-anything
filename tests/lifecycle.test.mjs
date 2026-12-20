@@ -486,3 +486,28 @@ test('sustained slow worker replies still trigger exactly one replacement',async
   r.frame();
   assert.equal(r.state.status,'tracking');
 });
+
+test('stopping in the first geometry callback leaves no dangling restart action',async t=>{
+  const {start,ui,video,frames}=fixture(t);
+  Object.assign(video,{videoWidth:640,videoHeight:480});
+  const stream=camera();
+  ui.onAspect=()=>s.abort();
+  const s=start(stream);
+  await s.pending;
+  assert.equal(ui.reset,undefined);
+  assert.equal(video.srcObject,null);
+  assert.equal(stream.track.stops,1);
+  assert.equal(frames.size,0);
+});
+
+test('a subscriber can stop on the first frame without resurrecting diagnostics',async t=>{
+  const r=await playerRig(t);
+  r.state.onTrackingChange(({status})=>{if(status==='tracking')r.session.abort()});
+  r.frame();r.jobs.shift()();
+  r.frame();r.jobs.shift()();
+  r.frame();
+  assert.equal(r.state.status,'idle');
+  assert.equal(r.state.processingP95Ms,null);
+  assert.equal(r.state.captureToCallbackP95Ms,null);
+  assert.ok(r.workers.every(w=>w.closed));
+});

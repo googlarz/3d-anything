@@ -151,3 +151,23 @@ test('Fiber yields to a cutscene and preserves a host resize across tracked fram
   await renderer.unmount();
   assert.deepEqual(camera.position.toArray(),[3,4,5]);
 });
+
+test('subscribing during paint produces one initial snapshot, not another call in the same frame',t=>{
+  const root=dom(t);
+  let frame;
+  globalThis.requestAnimationFrame=fn=>{frame=fn;return 1};
+  const source=createController(root);
+  let childCalls=0,armed=false;
+  source.subscribe(()=>{
+    if(armed){
+      armed=false;
+      source.subscribe(()=>childCalls++);
+    }
+  });
+  armed=true;
+  frame(10);
+  assert.equal(childCalls,1);
+  frame(20);
+  assert.equal(childCalls,2);
+  source.dispose();
+});

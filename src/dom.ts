@@ -9,7 +9,7 @@ const bounded=(n:number)=>Math.max(-1,Math.min(1,n));
 
 /** Shared display clock. Camera access only follows an explicit start(). */
 export function createController(surface:HTMLElement, onError?:(error:Error)=>void,targetPolicy:'sticky'|'locked'='sticky'){
-  const listeners=new Set<(eye:View)=>void>();
+  let listeners=new Set<(eye:View)=>void>();
   const display=new DisplayMotion();
   let eye=origin(), pointer=origin(),motion=new Motion(9/16,true);
   let frame:number|undefined,session:AbortController|undefined,disposed=false;
@@ -21,7 +21,7 @@ export function createController(surface:HTMLElement, onError?:(error:Error)=>vo
     frame=undefined;
     const target=session?motion.read(time):pointer;
     eye=display.step(target,time,session?1.15:.8);
-    for(const fn of listeners)deliver(fn,{...eye},onError);
+    for(const fn of listeners)if(listeners.has(fn))deliver(fn,{...eye},onError);
     if(session||Math.hypot(target.x-eye.x,target.y-eye.y)>.00001)wake();
   }
   function point(e:PointerEvent){
@@ -56,7 +56,12 @@ export function createController(surface:HTMLElement, onError?:(error:Error)=>vo
     get eye(){return {...eye}},
     get active(){return !!session},
     subscribe(fn:(eye:View)=>void){
-      check();listeners.add(fn);deliver(fn,{...eye},onError);wake();
+      check();
+      // Registration already delivers the current eye. Do not extend an
+      // active paint iteration or allocate a listener snapshot every frame.
+      listeners=new Set(listeners).add(fn);
+      deliver(fn,{...eye},onError);
+      wake();
       return ()=>{listeners.delete(fn)};
     },
     async start(){
