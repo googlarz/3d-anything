@@ -174,12 +174,15 @@ export class Motion {
     }
     const prior = this.held(nowMs);
     const dt = Math.min(nowMs - this.seen, 50);
+    // Frequent samples allow a faster positional response. Average their
+    // noisier finite differences over more frames before predicting.
+    const highRate=clamp((32-this.period)/12,0,1);
     const follow = (from: number, to: number, speed: number) => {
       // Damp small jitter, respond faster to large moves, cap single-frame jumps.
       const error = to - from;
       const amplitude=Math.abs(error);
       const tau = this.continuous
-        ? (speed<1 ? 105 : 16+64/(1+(amplitude/.005)**2)+94/(1+(amplitude/.0013)**4))
+        ? (speed<1 ? 105 : 16-6*highRate+64/(1+(amplitude/.005)**2)+94/(1+(amplitude/.0013)**4))
         : 75 - 52 * Math.min(1, Math.abs(error) / 0.03);
       if(nowMs<this.recovery)speed=Math.min(speed,.42);
       const step = speed * dt / 1000;
@@ -202,7 +205,7 @@ export class Motion {
         // small stationary noise or extrapolate a change of direction.
         const slow=clamp((this.period-42)/22,0,1);
         const moving=clamp(Math.abs(speed)/.00006,0,1);
-        const gain=.7+.55*slow*moving;
+        const gain=.7-.3*highRate+.55*slow*moving;
         const estimate=mix(old,clamp(speed,-.00075,.00075),gain);
         this.speed[axis]=gap>90||nowMs<this.recovery||speed*old<0||estimate*speed<0
           ? 0 : clamp(estimate,-.00075,.00075);

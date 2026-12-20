@@ -497,3 +497,10 @@ test('failed live validation immediately accepts fresh confirmation in the selec
   lock.observe([box],190,g);
   assert.ok(lock.read(g,200));
 });
+
+test('60 Hz motion reduces lag while bounding prediction error and stationary jitter',()=>{
+  const slow=run(true,60,.6,.0007,1.15),fast=run(true,60,1.1,.0007,1.15);
+  assert.ok(slow.lagMs<=45&&slow.rmseMM<1.1&&slow.roughnessMM<.28);
+  assert.ok(fast.lagMs<=39&&fast.rmseMM<1.5&&fast.roughnessMM<.85);
+  assert.ok(run(true,60,0,.0007,1.15).roughnessMM<=.005);
+});
