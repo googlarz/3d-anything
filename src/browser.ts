@@ -99,7 +99,8 @@ export async function startBrowser(
       locked.invalidate(next);
       clearTimeout(freshness);
       freshness=undefined;
-      state?.begin('face',restart);
+      // An invalidated selection cannot search until the host chooses or resets.
+      state?.begin('face',restart,locked.hint==='lost'?'lost':'searching');
       if(stopped)return;
     }
     ui?.onAspect?.(next);

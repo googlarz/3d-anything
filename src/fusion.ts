@@ -319,7 +319,7 @@ export function cameraReader(emit:(value:Sample|null)=>void,notify:(message:stri
       busy=false;capturedAt=-Infinity;snapshot.fill(0);
     },
     get quality(){return lock.quality},
-    get hint(){return lock.hint},
+    get hint(){return lock.requiresSelection?'lost' as const:lock.hint},
     choose(x:number,y:number){
       selectedAt=performance.now();
       lock.choose(x,y,selectedAt);

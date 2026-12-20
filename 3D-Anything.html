@@ -1435,7 +1435,7 @@ class TrackingController {
                 deliver(fn, { ...state });
         }
     }
-    begin(mode, reset) {
+    begin(mode, reset, initial = 'searching') {
         this.delays = [];
         this.delayCursor = 0;
         this.times = [];
@@ -1443,7 +1443,7 @@ class TrackingController {
         this.mode = mode;
         this.resetTarget = reset;
         this.seen = this.score = null;
-        this.transition(mode === 'off' ? 'idle' : 'searching', true);
+        this.transition(mode === 'off' ? 'idle' : initial, true);
     }
     reacquire() { this.resetTarget?.(); }
     dispose() { this.listeners.clear(); this.begin('off'); }
@@ -1544,7 +1544,8 @@ async function startBrowser(onSample, onError, signal, assets = defaults, ui) {
             locked.invalidate(next);
             clearTimeout(freshness);
             freshness = undefined;
-            state?.begin('face', restart);
+            // An invalidated selection cannot search until the host chooses or resets.
+            state?.begin('face', restart, locked.hint === 'lost' ? 'lost' : 'searching');
             if (stopped)
                 return;
         }
@@ -3267,7 +3268,7 @@ function cameraReader(emit, notify, onFailure, policy = 'sticky', initialAspect 
             snapshot.fill(0);
         },
         get quality() { return lock.quality; },
-        get hint() { return lock.hint; },
+        get hint() { return lock.requiresSelection ? 'lost' : lock.hint; },
         choose(x, y) {
             selectedAt = performance.now();
             lock.choose(x, y, selectedAt);
@@ -3418,6 +3419,11 @@ const ui = {
         if (session) {
             motion = cameraMotion();
             resetGuide();
+            if (ui.targetPolicy === 'locked' && tracking.status === 'lost') {
+                tag('Click your face or press R', 'wait');
+                hint.textContent = 'Player lock · The view changed. Click your face in the preview or press R to search again.';
+                showingHelp = true;
+            }
         }
     },
     video: el('feed'), local: false, faceLock: false,

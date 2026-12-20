@@ -145,7 +145,7 @@ The SDK and DOM controller expose `captureToCallbackP95Ms` over the last 120 val
 
 External trackers may call `view.push(sample, captureMs, arrivalMs)` with both times in the same monotonic clock as `view.update(nowMs)`. Omit arrival time when capture timing is unknown. Sustained delivery delay extends the prediction fade by up to 80 ms. The displacement limit remains 28.5 mm per lateral axis. Camera adapters supply timing automatically when available.
 
-In standalone Player lock, a click constrains the region until a successful live match, another click or a reset. After rotation, select again or press R. This is a geometric constraint, not identity recognition.
+In standalone Player lock, a click constrains the region until a successful live match, another click or a reset. When a video aspect change invalidates a locked target or pending selection, the SDK immediately reports `lost` with null confidence and lastSeenMs. Scanning pauses until you call `selectTarget(x, y)` or `reacquire()` (click the preview or press R in the demo). Rotation during the initial search keeps scanning. This is a geometric constraint, not identity recognition.
 
 ### Selecting a player from Three.js
 

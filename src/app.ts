@@ -43,7 +43,14 @@ const ui:{targetPolicy?:'locked'|'sticky';tracking:TrackingController;onAspect:(
   tracking,
   onAspect:ratio=>{
     preview.style.aspectRatio=String(1/ratio);
-    if(session){motion=cameraMotion();resetGuide()}
+    if(session){
+      motion=cameraMotion();resetGuide();
+      if(ui.targetPolicy==='locked'&&tracking.status==='lost'){
+        tag('Click your face or press R','wait');
+        hint.textContent='Player lock · The view changed. Click your face in the preview or press R to search again.';
+        showingHelp=true;
+      }
+    }
   },
   video:el('feed') as HTMLVideoElement,local:false,faceLock:false,
   notify(msg){

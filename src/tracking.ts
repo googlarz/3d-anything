@@ -71,18 +71,18 @@ export class TrackingController {
       if(this.listeners.has(fn))deliver(fn,{...state});
     }
   }
-  begin(mode:TrackingMode,reset?:()=>void){
+  begin(mode:TrackingMode,reset?:()=>void,initial:'searching'|'lost'='searching'){
     this.delays=[];this.delayCursor=0;
     this.times=[];
     this.cursor=0;
     this.mode=mode;
     this.resetTarget=reset;
     this.seen=this.score=null;
-    this.transition(mode==='off'?'idle':'searching',true);
+    this.transition(mode==='off'?'idle':initial,true);
   }
   reacquire(){this.resetTarget?.()}
   dispose(){this.listeners.clear();this.begin('off')}
-  frame(valid:boolean,time:number,quality:number|null=null,hint?:'confirming'|'ambiguous'){
+  frame(valid:boolean,time:number,quality:number|null=null,hint?:'confirming'|'ambiguous'|'lost'){
     if(this.mode==='off')return;
     if(valid){
       this.seen=time;

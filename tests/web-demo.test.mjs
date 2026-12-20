@@ -138,4 +138,28 @@ test('offline HTML starts camera, locks on, bridges loss and reacquires in the s
   assert.equal(terminated,2);
   assert.equal(closed,1);
   assert.equal(frame,null);
+
+  // The locked preview must not claim to be live after a geometry change.
+  element('provider').value='locked';
+  const video=element('feed');
+  video.videoWidth=640;video.videoHeight=360;
+  await element('start').onclick();
+  try{
+    const advance=()=>{t+=50;frame(t,{captureTime:t});render(t)};
+    for(let i=0;i<32;i++)advance();
+    assert.equal(element('status').textContent,'Tracking live');
+    const before=runs;
+    video.videoHeight=480;
+    advance();
+    assert.equal(element('status').textContent,'Click your face or press R');
+    assert.match(element('hint').textContent,/press R/);
+    assert.equal(runs,before);
+    element('reset').onclick();
+    assert.doesNotMatch(element('hint').textContent,/press R/);
+    advance();
+    assert.ok(runs>before);
+    assert.equal(cameras,2);
+  }finally{
+    await element('start').onclick();
+  }
 });

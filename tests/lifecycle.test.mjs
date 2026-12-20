@@ -546,17 +546,43 @@ for(const peak of [275,276,301,350,375]){
   });
 }
 
+test('rotation during initial player search keeps scanning',async t=>{
+  const r=await playerRig(t);
+  r.rotate();
+  assert.equal(r.state.status,'searching');
+  r.frame();
+  assert.equal(r.jobs.length,1);
+});
+
+test('rotation of a pending player choice requires a new selection',async t=>{
+  const r=await playerRig(t);
+  r.ui.choose(.5,.5);
+  r.rotate();
+  assert.equal(r.state.status,'lost');
+  r.frame();
+  assert.equal(r.state.status,'lost');
+  assert.equal(r.jobs.length,0);
+  r.state.reacquire();
+  assert.equal(r.state.status,'searching');
+  r.frame();
+  assert.equal(r.jobs.length,1);
+});
+
 test('rotation clears locked confidence immediately and waits for selection',async t=>{
   const r=await playerRig(t);
   r.frame();r.jobs.shift()();r.frame();r.jobs.shift()();r.frame();
   assert.equal(r.state.status,'tracking');
+  const changes=[];
+  r.state.onTrackingChange(s=>changes.push(s.status));
   r.rotate();
-  assert.equal(r.state.status,'searching');
+  assert.equal(r.state.status,'lost');
   assert.equal(r.state.confidence,null);
   assert.equal(r.state.lastSeenMs,null);
   r.frame();
+  assert.deepEqual(changes,['tracking','lost']);
   assert.equal(r.jobs.length,0);
   r.ui.choose(.5,.5);
+  assert.equal(r.state.status,'searching');
   r.frame();r.jobs.shift()();r.frame();r.jobs.shift()();r.frame();
   assert.equal(r.state.status,'tracking');
 });
