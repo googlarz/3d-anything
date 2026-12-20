@@ -258,7 +258,7 @@ export function cameraReader(emit:(value:Sample|null)=>void,notify:(message:stri
   lock.setAspect(initialAspect);
   const snapshot=new Uint8Array(160*90);
   // Count actual work on consecutive late replies, excluding camera pauses.
-  let lateWorkMs=0,selectedAt=-Infinity;
+  let lateWorkMs=0,selectedAt=-Infinity,retired=false;
   const raw=new Uint8Array(160*90),gray=new Uint8Array(160*90);
   function close(){
     if(stopped)return;
@@ -297,6 +297,10 @@ export function cameraReader(emit:(value:Sample|null)=>void,notify:(message:stri
     owner.onmessage=({data}:MessageEvent<Response>)=>{
       if(stopped||worker!==owner||!busy||data.time!==capturedAt)return;
       busy=false;
+      if(retired){
+        capturedAt=-Infinity;
+        return;
+      }
       const now=performance.now();
       const cost=now-dispatchedAt;
       if(cost<=220){
@@ -323,7 +327,12 @@ export function cameraReader(emit:(value:Sample|null)=>void,notify:(message:stri
     choose(x:number,y:number){
       selectedAt=performance.now();
       lock.choose(x,y,selectedAt);
-      if(!busy)capturedAt=-Infinity;
+      // A click can share a timestamp with an older capture. Drain that job
+      // without reusing its pixels or queuing extra work on repeated clicks.
+      if(busy){
+        retired=true;
+        snapshot.fill(0);
+      }else capturedAt=-Infinity;
     },
     tick(video:HTMLVideoElement,frameTime=performance.now()){
       if(stopped)return;
@@ -345,7 +354,7 @@ export function cameraReader(emit:(value:Sample|null)=>void,notify:(message:stri
       // Switch to the acquisition cadence as soon as the patch is lost,
       // even if the next periodic validation is still hundreds of ms away.
       if(!busy && frameTime-capturedAt>=budget.interval(lock.detectionInterval)){
-        busy=true;
+        busy=true;retired=false;
         capturedAt=frameTime;
         snapshot.set(gray);
         const w=Math.min(256,Math.round(256/ratio)),h=Math.min(256,Math.round(256*ratio));

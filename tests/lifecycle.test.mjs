@@ -629,3 +629,41 @@ for(const delay of [0,150,220])test('second stall after a brief recovery at '+de
   assert.equal(state.status,'lost');
   frame();
 });
+
+for(const elapsed of [0,5])test('selection retires an outstanding scan even at clock offset '+elapsed,async t=>{
+  const r=await playerRig(t);
+  r.frame();
+  const old=r.jobs.shift();
+  r.advance(elapsed);
+  r.ui.choose(.5,.5);
+  old();
+  r.frame(16);
+  assert.equal(r.state.status,'searching');
+  assert.equal(r.jobs.length,1);
+  r.jobs.shift()();
+  r.frame(40);
+  assert.equal(r.state.status,'confirming');
+  r.jobs.shift()();
+  r.frame(40);
+  assert.equal(r.state.status,'tracking');
+  assert.equal(r.workers.length,1);
+});
+
+test('repeated target changes drain a single outstanding job and keep the latest choice',async t=>{
+  const r=await playerRig(t);
+  r.frame();
+  for(let i=0;i<8;i++){
+    r.ui.choose(i===7?.5:.8,.5);
+    r.frame(16);
+    assert.equal(r.jobs.length,1);
+  }
+  r.jobs.shift()(.8);
+  for(let i=0;i<2;i++){
+    r.frame(40);
+    r.jobs.shift()(.5,.8);
+  }
+  r.frame(40);
+  assert.equal(r.state.status,'tracking');
+  assert.ok(Math.abs(r.samples.at(-1).x-.5)<.01);
+  assert.equal(r.workers.length,1);
+});
