@@ -1,3 +1,9 @@
+# 3D Anything 0.3.27
+
+- Resume the search immediately when texture returns after one blank frame. Displaced matches still need confirmation.
+- After even a short interruption in a crowd, check tilted candidates against all four local regions and confirm on a second frame. Require a stronger match for upright returns.
+- Add synthetic regression coverage for 120 brief crossings, tilted returns and lateral motion. Physical camera verification remains pending.
+
 # 3D Anything 0.3.26
 
 - Keep a strong, uninterrupted local match when overlapping detector boxes tie near the current viewer. Tied boxes still cannot select a new target.

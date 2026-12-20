@@ -307,3 +307,57 @@ test('uniform occlusions skip global searches without delaying a displaced retur
   assert.equal(p.read(portrait(28,0)),null);
   check(p.read(portrait(29,0)),29,0);
 });
+
+test('two returning frames suffice after a single blank at normal rates',()=>{
+  let hits=0;
+  for(const dx of [-38,-24,-14,14,24,38]){
+    const p=new Patch();
+    p.read(portrait());
+    assert.equal(p.read(new Uint8Array(14400).fill(60)),null);
+    assert.equal(p.read(portrait(dx,0)),null);
+    const m=p.read(portrait(dx+1,0));
+    if(m&&Math.abs(m.x*160-81-dx)<.5)hits++;
+  }
+  assert.equal(hits,6);
+});
+
+test('short crowd interruptions recover tilted viewers without a one-frame handoff',()=>{
+  let hits=0;
+  for(const misses of [1,2])for(const t of [12,16,19,22,25,29]){
+    const p=new Patch();
+    p.read(movingFace(0).frame);
+    for(let i=0;i<misses;i++)p.read(new Uint8Array(14400),false,true);
+    const centered=i=>{
+      const {frame,x,y}=movingFace(i);
+      const offset=Math.round(x-80)+160*Math.round(y-45);
+      return Uint8Array.from(frame,(_,j)=>frame[j+offset]??0);
+    };
+    assert.equal(p.read(centered(t),false,true),null);
+    const m=p.read(centered(t+1),false,true);
+    if(m&&Math.hypot(m.x*160-80,m.y*90-45)<2)hits++;
+  }
+  assert.equal(hits,12);
+});
+
+test('brief crowd occlusion rejects a passing face before reacquiring the moving viewer',()=>{
+  const initial=movingFace(0).frame,blank=new Uint8Array(14400);
+  for(let t=3;t<=60;t+=3)for(const dx of [-4,0,4])for(const dy of [-3,3]){
+    const p=new Patch();
+    p.read(initial);
+    function scene(i,other){
+      const a=movingFace(i,{other});
+      const offset=Math.round(a.x-80-dx)+160*Math.round(a.y-45-dy);
+      return Uint8Array.from(a.frame,(_,k)=>.71*(a.frame[k+offset]??0)+28);
+    }
+    assert.equal(p.read(blank,false,true),null);
+    assert.equal(p.read(scene(t,true),false,true),null,'handoff at '+[t,dx,dy]);
+    let recovered=false;
+    for(let i=0;i<3;i++){
+      const m=p.read(scene(t+i,false),false,true);
+      if(!m)continue;
+      assert.ok(Math.hypot(m.x*160-80-dx,m.y*90-45-dy)<2);
+      recovered=true;
+    }
+    assert.ok(recovered,'missed return at '+[t,dx,dy]);
+  }
+});

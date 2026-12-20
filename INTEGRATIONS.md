@@ -1,6 +1,6 @@
 # 3D Anything integrations
 
-Use Node 22 or newer. From a checkout run `npm ci`, `npm run build:packages` and `npm pack ./dist/packages/dom`. Install the resulting local archive in your project with `npm install ./3d-anything-dom-0.3.26.tgz`. Repeat for react, r3f or depth. The scoped names below are local packages. No npm registry publication is required. Alternatively, run `npm pack` at the root and install that archive for all four entry points. Replace `@3d-anything/dom` with `3d-anything/dom`, and similarly for the others.
+Use Node 22 or newer. From a checkout run `npm ci`, `npm run build:packages` and `npm pack ./dist/packages/dom`. Install the resulting local archive in your project with `npm install ./3d-anything-dom-0.3.27.tgz`. Repeat for react, r3f or depth. The scoped names below are local packages. No npm registry publication is required. Alternatively, run `npm pack` at the root and install that archive for all four entry points. Replace `@3d-anything/dom` with `3d-anything/dom`, and similarly for the others.
 
 Run in a browser on HTTPS or localhost. Allow blob workers. Call start from a click and handle camera denial. Pointer movement works without permission. The examples use one viewer and unscaled, screen-aligned coordinates. Release each view on unmount.
 

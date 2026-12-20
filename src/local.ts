@@ -85,7 +85,7 @@ export class Patch {
     // confirmed within 700 ms. Keep the third-frame sweep on schedule if
     // this change was only the occluder moving.
     if(earlySearch && this.lost===1 && !this.quietFrame && !this.pending)return true;
-    if(age>=interval || (age>=1 && this.lost>=2 && returned && !this.pending)){
+    if(age>=interval || (age>=1 && this.lost>=1 && returned && !this.pending)){
       this.lastSweep=this.lost;
       return true;
     }
@@ -363,11 +363,14 @@ export class Patch {
     if (match.score < 0.99999) {
       const rough = this.search(gray, prev, 8, 1, prev.scale);
       match = this.refine(gray, rough);
+      // Even one missed frame can hide a change of viewer. In a crowd,
+      // require all four anchors and a second consistent tilted match.
+      const crowdReturn=nearbyOnly && this.lost>0;
       if (match.score < 0.90 && this.lost < 3) {
-        const anchored = this.anchors(gray, prev);
+        const anchored = this.anchors(gray, prev, crowdReturn);
         if (anchored) match = anchored;
       }
-      const threshold = this.lost >= 2 ? 0.86 : 0.78;
+      const threshold = crowdReturn || this.lost >= 2 ? 0.86 : 0.78;
       if (match.angle === undefined && match.score < threshold && this.pending) {
         const pending = this.pending;
         match = pending.angle === undefined
@@ -376,7 +379,7 @@ export class Patch {
       }
       // A returning viewer may have tilted while occluded. Stay inside
       // the crowd gate and verify all four corners before confirmation.
-      if(nearbyOnly && this.lost>=3 && match.angle===undefined && match.score<threshold){
+      if(crowdReturn && match.angle===undefined && match.score<threshold){
         for(const angle of [-.24,.24]){
           const candidate=this.search(gray,prev,6,2,prev.scale,angle);
           if(candidate.score<.52)continue;
@@ -402,13 +405,13 @@ export class Patch {
     const distance = Math.hypot(match.x-prev.x, match.y-prev.y);
     const large = distance > 8 || Math.abs(match.scale-prev.scale) > 0.10;
     if ((nearbyOnly && distance>8) || (large && this.distractors[Math.round(match.y)*width + Math.round(match.x)]) ||
-        (match.angle === undefined && (match.score < (large || this.lost >= 3 ? 0.86 : 0.78) ||
+        (match.angle === undefined && (match.score < (large || (nearbyOnly && this.lost>0) || this.lost >= 3 ? 0.86 : 0.78) ||
         (match.score < 0.95 && !this.visible(gray, match))))) {
       this.pending = undefined;
       this.lost++;
       return null;
     }
-    if ((large || (this.lost >= 2 && match.angle !== undefined)) && (!this.pending || Math.hypot(match.x-this.pending.x, match.y-this.pending.y) > 5 ||
+    if ((large || (this.lost >= (nearbyOnly ? 1 : 2) && match.angle !== undefined)) && (!this.pending || Math.hypot(match.x-this.pending.x, match.y-this.pending.y) > 5 ||
         Math.abs(match.scale-this.pending.scale) > 0.075)) {
       this.pending = match;
       this.lost++;
