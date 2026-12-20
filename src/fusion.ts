@@ -199,7 +199,8 @@ export class FaceLock {
       this.patch=undefined;
       return null;
     }
-    if(!this.misses&&gap>0&&gap<=200&&!anchor)this.period+=.2*(gap-this.period);
+    // Include 4 Hz video with 10% jitter, excluding stalls and missed matches.
+    if(!this.misses&&gap>0&&gap<=275&&!anchor)this.period+=.2*(gap-this.period);
     this.misses=0;
     this.choice=undefined;
     this.acquired=true;

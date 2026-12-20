@@ -323,3 +323,40 @@ test('raw detector closes its worker if initialization notification throws',t=>{
   assert.throws(()=>cameraReader(()=>{},()=>{throw Error('notification')},()=>{}),/notification/);
   assert.equal(live,0);
 });
+
+test('regular 4 Hz frames stay tracking, then a real stall enters recovery and loss',async t=>{
+  const {start,ui,replace,frames,video}=fixture(t);
+  t.mock.timers.enable({apis:['setTimeout']});
+  let now=0;
+  replace('performance',{now:()=>now});
+  const advance=ms=>{now+=ms;t.mock.timers.tick(ms)};
+  Object.assign(video,{videoWidth:640,videoHeight:480});
+  const state=ui.tracking=new TrackingController();
+  const assets={moduleUrl:'data:text/javascript,'+encodeURIComponent(`
+    export const FilesetResolver={forVisionTasks:()=>({})};
+    const face=[];
+    for(const i of [33,133,362,263])face[i]={x:i<200?.45:.55,y:.5,z:0};
+    export const FaceLandmarker={createFromOptions:()=>({
+      detectForVideo:()=>({faceLandmarks:[face]}),close(){}
+    })};
+  `),wasmRoot:'',modelUrl:''};
+  await start(camera(),null,assets).pending;
+  const frame=()=>{
+    const [id,fn]=frames.entries().next().value;
+    frames.delete(id);
+    fn(now,{captureTime:now});
+    assert.equal(state.status,'tracking');
+  };
+  frame();
+  advance(250);frame();
+  for(let i=0;i<8;i++){
+    advance(180);
+    assert.equal(state.status,'tracking');
+    advance(70);frame();
+  }
+  advance(350);
+  assert.equal(state.status,'recovering');
+  advance(351);
+  assert.equal(state.status,'lost');
+  frame();
+});

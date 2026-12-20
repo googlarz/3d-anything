@@ -439,3 +439,27 @@ test('arrival-aware prediction reduces lag without extrapolating frozen input',(
   m.reset();
   assert.deepEqual(m.read(0),{x:0,y:0,z:.6});
 });
+
+test('locked viewer survives detector silence at 4 Hz with jitter and rejects interruptions',()=>{
+  const g=frame(),blank=new Uint8Array(g.length);
+  for(const interruption of ['blank','competitor','stall']){
+    const lock=new FaceLock('locked');
+    lock.choose(.5,.5,0);
+    lock.observe([box],0,g);
+    lock.observe([box],250,g);
+    let time=500;
+    for(let i=0;i<20;i++){
+      assert.ok(lock.read(g,time),'lost at '+time);
+      if(i%2===0)lock.observe([],time);
+      time+=i%2?225:275;
+    }
+    if(interruption==='blank'){
+      assert.equal(lock.read(blank,time),null);
+      time+=250;
+    }
+    if(interruption==='competitor')lock.observe([{...box,x:.9}],time-10,g);
+    if(interruption==='stall')time+=250;
+    assert.equal(lock.read(g,time),null);
+    assert.equal(lock.requiresSelection,true);
+  }
+});
