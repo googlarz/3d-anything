@@ -72,12 +72,16 @@ test('Three.js camera starts offline, smooths between video ticks and releases t
   replace('Worker',class{constructor(){workers++}terminate(){workers--}});
   replace('navigator',{mediaDevices:{getUserMedia:async()=>({getTracks:()=>[track]})}});
   replace('document',{createElement:tag=>tag==='video'?video:{getContext:()=>({})}});
-  const notices=[];
-  const view=spatialize({camera:cameraFixture(),width:.52,height:.30,onStatus:m=>notices.push(m)});
+  const notices=[],errors=[];
+  const view=spatialize({camera:cameraFixture(),width:.52,height:.30,
+    onStatus:m=>{notices.push(m);if(m.includes('Tracking starts'))throw Error('host callback')},
+    onError:e=>errors.push(e.message)});
   try{
     await view.start();
     assert.equal(workers,1);
     assert.ok(notices.some(m=>m.includes('Tracking starts')));
+    assert.deepEqual(errors,['host callback']);
+    assert.equal(view.trackingMode,'face');
     for(let i=0;i<15;i++)view.push({x:.5,y:.5,span:.115,yaw:0},i*34);
     assert.ok(view.ready);
     view.update(500);

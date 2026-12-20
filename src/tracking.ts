@@ -29,7 +29,7 @@ export class TrackingController {
     this.delays[this.delayCursor]=ms;
     this.delayCursor=(this.delayCursor+1)%120;
   }
-  get captureToCallbackP95Ms(){
+  get captureToCallbackP95Ms():number|null{
     const sorted=this.delays.slice().sort((a,b)=>a-b);
     return sorted[Math.ceil(sorted.length*.95)-1]??null;
   }
@@ -38,7 +38,7 @@ export class TrackingController {
     this.times[this.cursor]=ms;
     this.cursor=(this.cursor+1)%120;
   }
-  get processingP95Ms(){
+  get processingP95Ms():number|null{
     const sorted=this.times.slice().sort((a,b)=>a-b);
     return sorted[Math.ceil(sorted.length*.95)-1]??null;
   }

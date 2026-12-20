@@ -414,7 +414,7 @@ function frame(time:number){
   if(report&&!stats.hidden){
     const {fps,p95,samples,coverage,gap}=report;
     const total=session?continuity.summary(time):null;
-    const processing=tracking.processingP95Ms;
+    const processing=tracking.processingP95Ms, delay=tracking.captureToCallbackP95Ms;
     stats.textContent=fps+' FPS · p95 '+p95+' ms'+
       (session?'\n'+samples+' samples/s · '+(coverage??0)+'% valid\nLongest gap '+gap+' ms':'')+
       (total?'\nSession '+total.seconds+'s · '+total.validPercent+'% valid\nGaps >200ms '+total.gaps+' · max '+total.longestMs+'ms':'')+
@@ -422,6 +422,7 @@ function frame(time:number){
       (session?'\n'+(ui.targetPolicy==='locked'?'Player lock':ui.faceLock?'Face lock':ui.local?'Manual target':provider.value==='mac'?'Apple Vision':'MediaPipe')+
         (tracking.confidence===null?'':' · match '+Math.round(100*tracking.confidence)+'%')+
         (motion.estimatedDistance?' · ~'+Math.round(motion.estimatedDistance*100)+' cm neutral':''):'')+
+      (delay===null?'':'\nCapture to callback p95 '+delay.toFixed(1)+' ms')+
       (processing===null?'':'\nFrame processing p95 '+processing.toFixed(1)+' ms')+
       '\nRender scale '+draw.quality().toFixed(2)+'×';
   }

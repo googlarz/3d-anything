@@ -1,3 +1,4 @@
+import {cameraReader} from '../dist/fusion.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {setImmediate as flush} from 'node:timers/promises';
@@ -313,4 +314,12 @@ test('old and out-of-order video frames are dropped before tracking',async t=>{
   assert.equal(state.captureToCallbackP95Ms,450);
   s.abort();
   assert.equal(state.captureToCallbackP95Ms,null);
+});
+
+test('raw detector closes its worker if initialization notification throws',t=>{
+  const {replace}=fixture(t);
+  let live=0;
+  replace('Worker',class{constructor(){live++}terminate(){live--}});
+  assert.throws(()=>cameraReader(()=>{},()=>{throw Error('notification')},()=>{}),/notification/);
+  assert.equal(live,0);
 });

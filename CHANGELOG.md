@@ -1,3 +1,8 @@
+# 3D Anything 0.3.11
+
+- Isolate SDK status callback exceptions and report them via onError without disabling face tracking. Release the raw detector worker if its initial notification fails.
+- Mark unavailable timing percentiles as nullable in TypeScript. Expose capture-to-callback delay on the viewer and in the standalone diagnostics panel.
+
 # 3D Anything 0.3.10
 
 - Preserve camera ownership during synchronous stop/restart callbacks. SDK, DOM and Web Component callers now receive AbortError when a pending start is cancelled.

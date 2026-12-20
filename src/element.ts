@@ -12,7 +12,7 @@ export interface ThreeDAnythingElement extends HTMLElement {
   stopCamera(): void;
   recenter(): void;
   reacquire(): void;
-  readonly tracking: Pick<TrackingController,'status'|'trackingMode'|'lastSeenMs'|'confidence'|'processingP95Ms'|'onTrackingChange'>;
+  readonly tracking: Pick<TrackingController,'status'|'trackingMode'|'lastSeenMs'|'confidence'|'processingP95Ms'|'captureToCallbackP95Ms'|'onTrackingChange'>;
 }
 
 declare global {

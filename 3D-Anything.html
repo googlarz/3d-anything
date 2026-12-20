@@ -147,7 +147,7 @@ body:is(:fullscreen,.focus) #leave{display:flex}
   <button id="tour" aria-pressed="false">Play all scenes</button>
   <button id="clear" hidden>Remove model</button>
 </section>
-<footer><span id="hint" role="status">Move your pointer or drag to explore. Scroll to move closer.</span><span>v0.3.10</span></footer>
+<footer><span id="hint" role="status">Move your pointer or drag to explore. Scroll to move closer.</span><span>v0.3.11</span></footer>
 </main><script>(()=>{const modules={"./render.js":function(exports,require){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -1830,7 +1830,10 @@ function spatialize(options) {
                     }, session.signal, options.assets, {
                         video, tracking, targetPolicy: options.targetPolicy, onAspect: () => { motion = setup(); }, local: mode !== 'mediapipe', faceLock: mode === 'face' || mode === 'auto', automatic: mode === 'auto',
                         onFallback: () => { manual = true; motion = setup(); },
-                        notify: message => options.onStatus?.(message)
+                        notify: message => {
+                            if (options.onStatus)
+                                (0, tracking_js_1.deliver)(options.onStatus, message, options.onError);
+                        }
                     });
                     if (session.signal.aborted)
                         throw new DOMException("Camera start cancelled", "AbortError");
@@ -3109,7 +3112,13 @@ function cameraReader(emit, notify, onFailure, policy = 'sticky') {
         };
     }
     attach(worker);
-    notify('Face the camera for a moment. Tracking starts automatically.');
+    try {
+        notify('Face the camera for a moment. Tracking starts automatically.');
+    }
+    catch (error) {
+        close();
+        throw error;
+    }
     return {
         close,
         invalidate() { lock.invalidate(); },
@@ -3734,7 +3743,7 @@ function frame(time) {
     if (report && !stats.hidden) {
         const { fps, p95, samples, coverage, gap } = report;
         const total = session ? continuity.summary(time) : null;
-        const processing = tracking.processingP95Ms;
+        const processing = tracking.processingP95Ms, delay = tracking.captureToCallbackP95Ms;
         stats.textContent = fps + ' FPS · p95 ' + p95 + ' ms' +
             (session ? '\n' + samples + ' samples/s · ' + (coverage ?? 0) + '% valid\nLongest gap ' + gap + ' ms' : '') +
             (total ? '\nSession ' + total.seconds + 's · ' + total.validPercent + '% valid\nGaps >200ms ' + total.gaps + ' · max ' + total.longestMs + 'ms' : '') +
@@ -3742,6 +3751,7 @@ function frame(time) {
             (session ? '\n' + (ui.targetPolicy === 'locked' ? 'Player lock' : ui.faceLock ? 'Face lock' : ui.local ? 'Manual target' : provider.value === 'mac' ? 'Apple Vision' : 'MediaPipe') +
                 (tracking.confidence === null ? '' : ' · match ' + Math.round(100 * tracking.confidence) + '%') +
                 (motion.estimatedDistance ? ' · ~' + Math.round(motion.estimatedDistance * 100) + ' cm neutral' : '') : '') +
+            (delay === null ? '' : '\nCapture to callback p95 ' + delay.toFixed(1) + ' ms') +
             (processing === null ? '' : '\nFrame processing p95 ' + processing.toFixed(1) + ' ms') +
             '\nRender scale ' + draw.quality().toFixed(2) + '×';
     }

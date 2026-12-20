@@ -281,7 +281,8 @@ export function cameraReader(emit:(value:Sample|null)=>void,notify:(message:stri
     };
   }
   attach(worker);
-  notify('Face the camera for a moment. Tracking starts automatically.');
+  try{notify('Face the camera for a moment. Tracking starts automatically.')}
+  catch(error){close();throw error}
   return {
     close,
     invalidate(){lock.invalidate()},

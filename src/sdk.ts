@@ -1,4 +1,4 @@
-import {TrackingController} from './tracking.js';
+import {TrackingController,deliver} from './tracking.js';
 import {cameraOwner} from './ownership.js';
 import {Motion,DisplayMotion,type Calibration,type Sample} from './motion.js';
 import {startBrowser,type BrowserAssets} from './browser.js';
@@ -79,7 +79,7 @@ export function spatialize(options:SpatialOptions){
           },session.signal,options.assets,{
             video,tracking,targetPolicy:options.targetPolicy,onAspect:()=>{motion=setup()},local:mode!=='mediapipe',faceLock:mode==='face'||mode==='auto',automatic:mode==='auto',
             onFallback:()=>{manual=true;motion=setup()},
-            notify:message=>options.onStatus?.(message)
+            notify:message=>{if(options.onStatus)deliver(options.onStatus,message,options.onError)}
           });
           if(session.signal.aborted)throw new DOMException("Camera start cancelled","AbortError");
         }catch(e){if(stream===session)stop();throw e}
