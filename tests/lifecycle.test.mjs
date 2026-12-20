@@ -364,3 +364,125 @@ for(const delay of [0,150,220])test('4 Hz delivery with '+delay+' ms delay disti
   assert.equal(state.status,'lost');
   frame();
 });
+
+// Exercise the browser, worker protocol and real patch matcher together.
+// Only the video source, clock and detector boxes are synthetic.
+async function playerRig(t){
+  const {start,ui,video,replace,frames,samples,errors}=fixture(t);
+  const events=new EventTarget(),jobs=[],workers=[];
+  let now=100;
+  replace('performance',{now:()=>now});
+  Object.assign(video,{videoWidth:640,videoHeight:360,
+    addEventListener:events.addEventListener.bind(events),
+    removeEventListener:events.removeEventListener.bind(events)});
+  replace('document',{createElement(){
+    const canvas={getContext:()=>({drawImage(){},getImageData(){
+      const data=new Uint8ClampedArray(canvas.width*canvas.height*4);
+      for(let i=0;i<data.length/4;i++){
+        const x=i%canvas.width,y=Math.floor(i/canvas.width);
+        data[4*i]=data[4*i+1]=data[4*i+2]=128+68*Math.sin(x*.49+y*.22)+44*Math.cos(x*.17-y*.82);
+      }
+      return {data};
+    }})};
+    return canvas;
+  }});
+  replace('Worker',class{
+    constructor(){workers.push(this)}
+    terminate(){this.closed=true}
+    postMessage({time}){
+      jobs.push((x=.5)=>this.onmessage({data:{time,faces:[{x,y:.5,size:.16}]}}));
+    }
+  });
+  const state=new TrackingController();
+  Object.assign(ui,{tracking:state,targetPolicy:'locked',faceLock:true});
+  const session=start(camera());
+  await session.pending;
+  return {ui,state,workers,jobs,samples,errors,session,
+    rotate(){
+      [video.videoWidth,video.videoHeight]=[video.videoHeight,video.videoWidth];
+      events.dispatchEvent(new Event('resize'));
+    },
+    advance(ms){now+=ms},
+    frame(ms=100,delay=0){
+      now+=ms;
+      assert.equal(frames.size,1);
+      const [id,cb]=frames.entries().next().value;
+      frames.delete(id);cb(now,{captureTime:now-delay});
+      assert.deepEqual(errors,[]);
+    }};
+}
+
+for(const late of ['before click','after click','after new dispatch']){
+  test('rotation keeps the new selection with a retired reply '+late,async t=>{
+    const r=await playerRig(t);
+    r.frame();
+    const old=r.jobs.shift();
+    r.rotate();
+    if(late==='before click')old(.8);
+    r.ui.choose(.5,.5);
+    if(late==='after click')old(.8);
+    r.frame();
+    if(late==='after new dispatch')old(.8);
+    assert.equal(r.jobs.length,1);
+    r.jobs.shift()();
+    r.frame();
+    assert.equal(r.samples.at(-1),null);
+    r.jobs.shift()();
+    r.frame();
+    assert.equal(r.state.status,'tracking');
+    assert.ok(Math.abs(r.samples.at(-1).x-.5)<.01);
+    r.session.abort();
+    assert.ok(r.workers.every(w=>w.closed));
+  });
+}
+
+test('one slow reply followed by a camera pause does not consume the crash retry',async t=>{
+  const r=await playerRig(t);
+  r.frame();
+  r.advance(230);
+  r.jobs.shift()();
+  r.frame(3600);
+  assert.equal(r.workers.length,1);
+  r.workers[0].onerror();
+  assert.equal(r.workers.length,2);
+  assert.deepEqual(r.errors,[]);
+});
+
+test('queued pre-click captures cannot delay the first eligible detector job',async t=>{
+  const r=await playerRig(t);
+  r.ui.choose(.5,.5);
+  r.frame(50,90);
+  assert.equal(r.jobs.length,0);
+  r.frame(40,70);
+  assert.equal(r.jobs.length,1);
+});
+
+test('a locked resize is committed before the host receives the aspect callback',async t=>{
+  const r=await playerRig(t);
+  r.ui.onAspect=()=>r.ui.choose(.5,.5);
+  r.rotate();
+  r.frame();
+  assert.equal(r.jobs.length,1);
+  r.jobs.shift()();
+  r.frame();
+  r.jobs.shift()();
+  r.frame();
+  assert.equal(r.state.status,'tracking');
+});
+
+test('sustained slow worker replies still trigger exactly one replacement',async t=>{
+  const r=await playerRig(t);
+  for(let i=0;i<16;i++){
+    r.frame();
+    r.advance(230);
+    r.jobs.shift()();
+  }
+  r.frame();
+  assert.equal(r.workers.length,2);
+  assert.equal(r.workers[0].closed,true);
+  r.jobs.shift()();
+  r.frame();
+  r.jobs.shift()();
+  r.frame();
+  assert.equal(r.state.status,'tracking');
+});

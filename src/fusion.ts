@@ -256,12 +256,14 @@ export function cameraReader(emit:(value:Sample|null)=>void,notify:(message:stri
   const lock=new FaceLock(policy),budget=new DetectionBudget();
   lock.setAspect(initialAspect);
   const snapshot=new Uint8Array(160*90);
-  let staleSince=NaN;
+  // Count actual work on consecutive late replies, excluding camera pauses.
+  let lateWorkMs=0,selectedAt=-Infinity;
   const raw=new Uint8Array(160*90),gray=new Uint8Array(160*90);
   function close(){
     if(stopped)return;
     stopped=true;
     worker.terminate();
+    lock.invalidate();
     gray.fill(0);raw.fill(0);snapshot.fill(0);
     small.width=fine.width=0;
   }
@@ -280,7 +282,7 @@ export function cameraReader(emit:(value:Sample|null)=>void,notify:(message:stri
     old.terminate();
     snapshot.fill(0);
     lastRestart=now;
-    staleSince=NaN;
+    lateWorkMs=0;
     busy=false;
     capturedAt=-Infinity;
     attach(worker);
@@ -297,10 +299,10 @@ export function cameraReader(emit:(value:Sample|null)=>void,notify:(message:stri
       const now=performance.now();
       const cost=now-dispatchedAt;
       if(cost<=220){
-        staleSince=NaN;
+        lateWorkMs=0;
         budget.record(cost);
         lock.observe(data.faces,data.time,snapshot);
-      }else if(!Number.isFinite(staleSince))staleSince=now;
+      }else lateWorkMs+=cost;
       snapshot.fill(0);
     };
   }
@@ -309,15 +311,17 @@ export function cameraReader(emit:(value:Sample|null)=>void,notify:(message:stri
   catch(error){close();throw error}
   return {
     close,
-    invalidate(){
-      lock.invalidate();
+    invalidate(ratio?:number){
+      if(ratio===undefined)lock.invalidate();else lock.setAspect(ratio);
+      lateWorkMs=0;
       // Retire any in-flight result from the previous geometry.
       busy=false;capturedAt=-Infinity;snapshot.fill(0);
     },
     get quality(){return lock.quality},
     get hint(){return lock.hint},
     choose(x:number,y:number){
-      lock.choose(x,y,performance.now());
+      selectedAt=performance.now();
+      lock.choose(x,y,selectedAt);
       if(!busy)capturedAt=-Infinity;
     },
     tick(video:HTMLVideoElement,frameTime=performance.now()){
@@ -325,11 +329,11 @@ export function cameraReader(emit:(value:Sample|null)=>void,notify:(message:stri
       const now=performance.now();
       // Only a pending job or repeated late replies indicate detector trouble.
       // The video source has its own watchdog in startBrowser.
-      if((busy && now-dispatchedAt>1200)||now-staleSince>3500)recover(now);
+      if((busy && now-dispatchedAt>1200)||lateWorkMs>3500)recover(now);
       if(stopped)return;
       const ratio=video.videoHeight/video.videoWidth||9/16;
       lock.setAspect(ratio);
-      if(lock.requiresSelection){emit(null);return}
+      if(frameTime<selectedAt||lock.requiresSelection){emit(null);return}
       coarse.drawImage(video,0,0,160,90);
       const data=coarse.getImageData(0,0,160,90).data;
       for(let i=0;i<gray.length;i++)raw[i]=(data[4*i]+2*data[4*i+1]+data[4*i+2])/4;

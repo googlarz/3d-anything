@@ -91,11 +91,12 @@ export async function startBrowser(
     if(next===aspect)return;
     const changed=aspect!==0;
     aspect=next;
+    const reconfigure=changed&&running&&ui?.local;
+    const locked=reconfigure&&ui?.targetPolicy==='locked'&&face;
+    // A host may select a player synchronously inside onAspect.
+    if(locked)locked.invalidate(next);
     ui?.onAspect?.(next);
-    if(changed&&running&&ui?.local){
-      if(ui.targetPolicy==='locked'&&face)face.invalidate();
-      else restart();
-    }
+    if(reconfigure&&!locked)restart();
   }
   function emit(sample:Sample|null){
     if(stopped)return;
