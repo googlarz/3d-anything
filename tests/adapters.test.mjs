@@ -6,7 +6,7 @@ import {renderToString} from 'react-dom/server';
 import {createRoot} from 'react-dom/client';
 import {create} from '@react-three/test-renderer';
 import {PerspectiveCamera} from 'three';
-import {enable} from '../dist/dom.js';
+import {enable,createController} from '../dist/dom.js';
 import {depthView,warp} from '../dist/depth.js';
 import {HeadTracking} from '../dist/r3f.js';
 import {ThreeDAnything,useParallax} from '../dist/react.js';
@@ -106,4 +106,22 @@ test('controller leaves camera off by default and releases events and frames',t=
   view.dispose();move();
   assert.equal(queue.size,0);
   assert.equal(root.firstChild.style.translate,'');
+});
+
+test('one broken subscriber cannot mutate another view or stop the display clock',t=>{
+  const root=dom(t),errors=[],seen=[];
+  let next;
+  globalThis.requestAnimationFrame=fn=>{next=fn;return 1};
+  root.getBoundingClientRect=()=>({left:0,top:0,width:100,height:100});
+  const controller=createController(root,e=>errors.push(e.message));
+  controller.subscribe(p=>{p.x=99;throw Error('subscriber')});
+  controller.subscribe(p=>seen.push(p.x));
+  root.dispatchEvent(new window.MouseEvent('pointermove',{clientX:95,clientY:50}));
+  for(const time of [16,32]){
+    const tick=next;next=undefined;tick(time);
+  }
+  assert.deepEqual(errors,['subscriber','subscriber','subscriber']);
+  assert.equal(seen[0],0);
+  assert.ok(seen[2]>seen[1]&&seen[2]<.12);
+  controller.dispose();
 });

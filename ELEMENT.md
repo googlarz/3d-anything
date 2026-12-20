@@ -41,7 +41,9 @@ For an embedded page, the host must permit camera use, including the iframe's `a
 | `startCamera()` | Call from a user gesture on a connected viewer. Returns a promise. Handle startup rejection. Repeated calls reuse the current request. |
 | `cameraActive` | True while a video stream is attached. Calibration may still be in progress. |
 | `stopCamera()` | Cancels tracking, releases the stream and returns to a centered manual view. Safe to repeat. |
-| `recenter()` | Resets the view and restarts calibration if the camera is streaming. |
+| `recenter()` | Resets the view and neutral calibration while keeping the target. |
+| `reacquire()` | Rebuilds the local tracker and recalibrates without reopening the camera. The Recenter button also performs this full reset. |
+| `tracking` | Read-only capture diagnostics and onTrackingChange subscription. See [Integrations](INTEGRATIONS.md). |
 | `setModel(data)` | Overrides the built-in scene with interleaved triangles. Use `setModel(null)` to return to the selected scene. |
 
 Stopping a pending request can leave the browser permission prompt visible. A late stream is released immediately. Hiding the tab, leaving the page, losing the graphics context or removing the element stops capture. Returning to the page or reattaching the viewer never restarts capture automatically. For a CSS-only hide, call `stopCamera()` yourself.

@@ -1,0 +1,80 @@
+export type TrackingMode='off'|'manual'|'face'|'mediapipe';
+export type TrackingStatus='idle'|'searching'|'confirming'|'tracking'|'uncertain'|'recovering'|'ambiguous'|'lost';
+export interface TrackingSnapshot {
+  status:TrackingStatus;
+  trackingMode:TrackingMode;
+  lastSeenMs:number|null;
+  confidence:number|null;
+}
+
+export function deliver<T>(callback:(value:T)=>void,value:T,report?:(error:Error)=>void){
+  try{callback(value)}
+  catch(e){
+    const error=e instanceof Error?e:new Error(String(e));
+    try{if(report)report(error);else console.error(error)}
+    catch(handlerError){console.error(handlerError)}
+  }
+}
+
+/** Capture state, independent of calibration and display refresh rate. */
+export class TrackingController {
+  private listeners=new Set<(state:TrackingSnapshot)=>void>();
+  // Bounded timings only. Excludes asynchronous worker and display latency.
+  private times:number[]=[];
+  private cursor=0;
+  recordFrame(ms:number){
+    if(!Number.isFinite(ms)||ms<0)return;
+    this.times[this.cursor]=ms;
+    this.cursor=(this.cursor+1)%120;
+  }
+  get processingP95Ms(){
+    const sorted=this.times.slice().sort((a,b)=>a-b);
+    return sorted[Math.ceil(sorted.length*.95)-1]??null;
+  }
+  private mode:TrackingMode='off';
+  private phase:TrackingStatus='idle';
+  private seen:number|null=null;
+  private score:number|null=null;
+  private resetTarget?:()=>void;
+
+  get status(){return this.phase}
+  get trackingMode(){return this.mode}
+  get lastSeenMs(){return this.seen}
+  get confidence(){return this.score}
+  private snapshot():TrackingSnapshot{
+    return {status:this.phase,trackingMode:this.mode,lastSeenMs:this.seen,confidence:this.score};
+  }
+  onTrackingChange=(fn:(state:TrackingSnapshot)=>void)=>{
+    this.listeners.add(fn);
+    deliver(fn,this.snapshot());
+    return ()=>{this.listeners.delete(fn)};
+  };
+  private transition(next:TrackingStatus,force=false){
+    if(!force&&this.phase===next)return;
+    this.phase=next;
+    const state=this.snapshot();
+    for(const fn of this.listeners)deliver(fn,{...state});
+  }
+  begin(mode:TrackingMode,reset?:()=>void){
+    this.times=[];
+    this.cursor=0;
+    this.mode=mode;
+    this.resetTarget=reset;
+    this.seen=this.score=null;
+    this.transition(mode==='off'?'idle':'searching',true);
+  }
+  reacquire(){this.resetTarget?.()}
+  dispose(){this.listeners.clear();this.begin('off')}
+  frame(valid:boolean,time:number,quality:number|null=null,hint?:'confirming'|'ambiguous'){
+    if(this.mode==='off')return;
+    if(valid){
+      this.seen=time;
+      this.score=quality;
+      this.transition('tracking');
+    }else{
+      this.score=null;
+      const age=this.seen===null?Infinity:time-this.seen;
+      this.transition(hint??(this.seen===null?'searching':age<180?'uncertain':age<=700?'recovering':'lost'));
+    }
+  }
+}

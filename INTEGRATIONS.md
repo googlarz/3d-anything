@@ -92,3 +92,27 @@ Use a dedicated canvas and two aligned, same-aspect images readable by Canvas 2D
 ## Share one camera
 
 Create one controller with `createController(surface, console.error)` from the DOM package. Pass it as the second argument of enable, the argument of useParallax, the controller prop of HeadTracking or the controller option of depthView. Call start and stop on that controller. Dispose the views first, then the controller. A hidden tab stops capture.
+
+## Recovery and diagnostics
+
+The DOM controller and the object returned by spatialize expose the same browser camera diagnostics. For the Web Component read viewer.tracking and call recovery methods on the element.
+
+```js
+const unsubscribe = controller.onTrackingChange(({ trackingMode, status }) => {
+  indicator.textContent = trackingMode + ' · ' + status;
+});
+centerButton.onclick = () => controller.recenter();
+retryButton.onclick = () => controller.reacquire();
+// Call unsubscribe() before disposing the view.
+```
+
+- recenter() keeps the current target and resets neutral calibration. The SDK also accepts recalibrate().
+- reacquire() resets calibration and replaces the local face detector or manual template on the existing stream. It never requests camera access. In MediaPipe mode it resets calibration only. The React hook and depth view also forward reacquire().
+- trackingMode is off, face, manual or mediapipe. Automatic fallback changes face to manual. Select explicit face mode in the SDK if fallback is unsuitable.
+- status is idle, searching, confirming, tracking, uncertain, recovering, ambiguous or lost. The listener receives an initial snapshot and subsequent transitions. Tracking means the camera produced a target. Calibration can still be in progress. These fields describe camera capture only, excluding external samples passed to push().
+- lastSeenMs uses the performance.now() clock. confidence is the current local face patch match score from 0 to 1, not an identity probability. Both are null when unavailable. Read live properties for per-frame values.
+- processingP95Ms measures synchronous camera callback processing over up to 120 frames, excluding worker execution, camera exposure and rendering. Read it occasionally, outside your render loop. The standalone viewer shows it in the M panel.
+
+### Check a real camera locally
+
+Open the offline HTML, start the camera and press M. After calibration, compare 60 seconds of stationary viewing and slow turns in daylight and dim light. Cover the camera briefly, then for one second. Check return to the same target, recovery after a second person crosses and the effect of rotating the device. Record the camera mode, display frame p95, frame processing p95, valid sample percentage and longest gap separately. These counters do not measure motion-to-display latency. A high sample percentage alone cannot verify that the right person was tracked. No video export is required.

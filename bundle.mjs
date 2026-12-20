@@ -23,7 +23,7 @@ const worker=link(['faces','cascade','denoise'],`
     self.postMessage({faces:detector.detect(liftShadows(denoise(gray,w,h,clean)),w,h),time});
   };`);
 writeFileSync('dist/worker-data.js','export const detectorCode='+JSON.stringify(worker)+';\n');
-const shared=['render','scenes','index','core','motion','browser','sdk','local','glb','element','fusion','worker-data','denoise'];
+const shared=['render','scenes','index','core','motion','tracking','browser','sdk','local','glb','element','fusion','worker-data','denoise'];
 const js=link([...shared,'app','monitor'],'load("./app.js")');
 writeFileSync('dist/3d-anything.min.js',link(shared,'load("./element.js").defineThreeDAnything()'));
 writeFileSync('3D-Anything.html',read('public/index.html')

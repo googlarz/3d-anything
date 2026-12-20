@@ -60,6 +60,6 @@ export function depthView(canvas:HTMLCanvasElement,options:DepthOptions){
     ctx!.putImageData(output,0,0);
   }
   const off=controller.subscribe(paint);
-  return {controller,start:controller.start,stop:controller.stop,recenter:controller.recenter,
+  return {controller,start:controller.start,stop:controller.stop,recenter:controller.recenter,reacquire:controller.reacquire,
     dispose(){off();if(!options.controller)controller.dispose()}};
 }

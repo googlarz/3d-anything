@@ -201,3 +201,73 @@ test('automatic offline mode reuses the camera for a blocked worker, explicit fa
   assert.equal(second.track.stops,1);
   assert.equal(switched,1);
 });
+
+import {TrackingController} from '../dist/tracking.js';
+test('capture states distinguish a match, interruption, recovery and loss',()=>{
+  const state=new TrackingController(),states=[];
+  const off=state.onTrackingChange(s=>states.push(s.status));
+  state.begin('face');
+  state.frame(false,10,null,'ambiguous');
+  state.frame(false,30,null,'confirming');
+  state.frame(true,60,.93);
+  state.frame(true,90,.98);
+  assert.equal(state.confidence,.98);
+  state.frame(false,130);
+  assert.equal(state.confidence,null);
+  state.frame(false,300);
+  state.frame(false,800);
+  assert.equal(state.lastSeenMs,90);
+  state.frame(true,820,.96);
+  state.begin('off');
+  off();
+  state.begin('manual');
+  assert.equal(state.lastSeenMs,null);
+  assert.deepEqual(states,['idle','searching','ambiguous','confirming','tracking','uncertain','recovering','lost','tracking','idle']);
+});
+
+test('aspect changes replace the template once, fallback and restart reuse the stream',async t=>{
+  const {start,ui,replace,video,frames}=fixture(t);
+  const state=new TrackingController(),ratios=[];
+  let created=0,closed=0;
+  replace('Worker',class{
+    constructor(){if(++created===4)throw Error('blocked')}
+    terminate(){closed++}
+  });
+  Object.assign(video,{videoWidth:640,videoHeight:480});
+  const events=new EventTarget();
+  video.addEventListener=events.addEventListener.bind(events);
+  video.removeEventListener=events.removeEventListener.bind(events);
+  Object.assign(ui,{tracking:state,faceLock:true,automatic:true,onAspect:r=>ratios.push(r)});
+  const stream=camera(),session=start(stream);
+  await session.pending;
+  assert.equal(state.trackingMode,'face');
+  video.videoHeight=360;
+  events.dispatchEvent(new Event('resize'));
+  events.dispatchEvent(new Event('resize'));
+  assert.deepEqual(ratios,[.75,9/16]);
+  assert.equal(created,2);
+  state.reacquire();
+  assert.equal(created,3);
+  assert.equal(closed,2);
+  state.reacquire();
+  assert.equal(state.trackingMode,'manual');
+  assert.equal(closed,3);
+  assert.equal(video.srcObject,stream);
+  assert.equal(frames.size,1);
+  session.abort();
+  video.videoHeight=480;
+  events.dispatchEvent(new Event('resize'));
+  assert.equal(ratios.length,2);
+  assert.equal(state.status,'idle');
+  assert.equal(stream.track.stops,1);
+});
+
+test('processing p95 is bounded to the last 120 frames and reset per session',()=>{
+  const state=new TrackingController();
+  state.begin('face');
+  for(let i=0;i<120;i++)state.recordFrame(200);
+  for(let i=1;i<=120;i++)state.recordFrame(i);
+  assert.equal(state.processingP95Ms,114);
+  state.begin('off');
+  assert.equal(state.processingP95Ms,null);
+});

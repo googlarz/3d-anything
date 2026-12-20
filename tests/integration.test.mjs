@@ -65,7 +65,7 @@ test('Three.js camera starts offline, smooths between video ticks and releases t
   const track=Object.assign(new EventTarget(),{stop(){stops++}});
   const video={
     videoWidth:640,videoHeight:360,srcObject:null,
-    play(){this.onloadedmetadata()},pause(){},
+    play(){this.onloadedmetadata?.()},pause(){},
     requestVideoFrameCallback(){callbacks++;return 1},
     cancelVideoFrameCallback(){callbacks--}
   };
@@ -84,7 +84,14 @@ test('Three.js camera starts offline, smooths between video ticks and releases t
     view.push({x:.45,y:.5,span:.115,yaw:0},510);
     const a=view.update(517),b=view.update(534);
     assert.ok(a.x>0&&b.x>a.x);
+    assert.equal(view.trackingMode,'face');
+    view.reacquire();
+    assert.equal(view.ready,false);
+    assert.equal(workers,1);
+    assert.equal(stops,0);
+    assert.equal(callbacks,1);
     view.stop();
+    assert.equal(view.status,'idle');
     assert.equal(workers,0);
     assert.equal(stops,1);
     assert.equal(callbacks,0);

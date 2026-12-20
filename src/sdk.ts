@@ -1,3 +1,4 @@
+import {TrackingController} from './tracking.js';
 import {applyThreeCamera, type ThreeCamera} from './core.js';
 import {Motion,DisplayMotion,type Calibration,type Sample} from './motion.js';
 import {startBrowser,type BrowserAssets} from './browser.js';
@@ -43,7 +44,15 @@ export function spatialize(options:SpatialOptions){
     display=new DisplayMotion();
     motion=new Motion(options.frameAspect,true,options.calibration||undefined);
   }
+  const tracking=new TrackingController();
   return {
+    get status(){return tracking.status},
+    get trackingMode(){return tracking.trackingMode},
+    get lastSeenMs(){return tracking.lastSeenMs},
+    get processingP95Ms(){return tracking.processingP95Ms},
+    get confidence(){return tracking.confidence},
+    onTrackingChange:tracking.onTrackingChange,
+    reacquire(){check();motion.reset();tracking.reacquire()},
     get ready(){return motion.ready},
     get estimatedDistance(){return motion.estimatedDistance},
     async start(){
@@ -57,17 +66,13 @@ export function spatialize(options:SpatialOptions){
         const setup=()=>new Motion(options.frameAspect??(video.videoHeight/video.videoWidth||9/16),true,
           manual||options.calibration===false?undefined:{fixedDepth:mode!=='mediapipe'&&!options.trackDepth,...options.calibration});
         motion=setup();
-        video.onloadedmetadata=()=>{
-          if(stream===session && video.videoWidth && video.videoHeight)
-            motion=setup();
-        };
         await startBrowser(sample=>{
           const fixedDepth=(manual||options.calibration===false)&&mode!=='mediapipe'&&!options.trackDepth;
           motion.push(sample && fixedDepth?{...sample,span:.115}:sample,performance.now());
         },err=>{
           if(stream===session){stop();options.onError?.(err)}
         },session.signal,options.assets,{
-          video,local:mode!=='mediapipe',faceLock:mode==='face'||mode==='auto',automatic:mode==='auto',
+          video,tracking,onAspect:()=>{motion=setup()},local:mode!=='mediapipe',faceLock:mode==='face'||mode==='auto',automatic:mode==='auto',
           onFallback:()=>{manual=true;motion=setup()},
           notify:message=>options.onStatus?.(message)
         });
@@ -81,12 +86,13 @@ export function spatialize(options:SpatialOptions){
       applyThreeCamera(camera,eye,options.width,options.height);
       return eye;
     },
+    recenter(){check();motion.reset()},
     recalibrate(){check();motion.reset()},
     stop,
     dispose(){
       if(disposed)return;
       stop();
-      disposed=true;
+      disposed=true;tracking.dispose();
       camera.position.set(p.x,p.y,p.z);
       q.set(...rotation);
       camera.updateMatrixWorld(true);

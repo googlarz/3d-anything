@@ -1,3 +1,4 @@
+import {TrackingController} from './tracking.js';
 import { startBrowser } from './browser.js';
 import { DisplayMotion, Motion } from './motion.js';
 import { init } from './render.js';
@@ -10,6 +11,8 @@ export interface ThreeDAnythingElement extends HTMLElement {
   startCamera(): Promise<void>;
   stopCamera(): void;
   recenter(): void;
+  reacquire(): void;
+  readonly tracking: Pick<TrackingController,'status'|'trackingMode'|'lastSeenMs'|'confidence'|'processingP95Ms'|'onTrackingChange'>;
 }
 
 declare global {
@@ -22,6 +25,8 @@ const home = () => ({ x: 0, y: 0, z: 0.6 });
 const help = 'Drag or use arrow keys to explore.';
 type Draw = ReturnType<typeof init> & { dispose?(): void };
 type Capture = {
+  tracking: TrackingController;
+  onAspect(ratio:number):void;
   video: HTMLVideoElement;
   local: true;
   faceLock:boolean;
@@ -48,6 +53,8 @@ export function defineThreeDAnything(): void {
     private model: Float32Array | null = null;
     private pointer = home();
     private drag?: { id: number; x: number; y: number };
+    private tracker = new TrackingController();
+    get tracking(){return this.tracker}
     private motion = new Motion(9/16,true);
     private display = new DisplayMotion();
     private capture?: Capture;
@@ -86,7 +93,8 @@ export function defineThreeDAnything(): void {
       this.toggle.type = reset.type = 'button';
       this.toggle.textContent = 'Start camera';
       reset.textContent = 'Recenter';
-      reset.onclick = () => this.recenter();
+      reset.title = 'Recenter and find the target again';
+      reset.onclick = () => this.reacquire();
       this.toggle.onclick = () => {
         if (this.session) this.stopCamera();
         else void this.startCamera().catch(() => { /* displayed in the status region */ });
@@ -235,7 +243,9 @@ export function defineThreeDAnything(): void {
       this.preview.replaceChildren(video);
       this.preview.hidden = false;
       const capture: Capture = this.capture = {
-        video, local: true, faceLock:true,automatic:true,onFallback:()=>this.motion.reset(),
+        video, tracking:this.tracker,
+        onAspect:ratio=>{this.motion=new Motion(ratio,true)},
+        local: true, faceLock:true,automatic:true,onFallback:()=>this.motion.reset(),
         notify: message => {
           if (!session.signal.aborted) this.status.textContent = message;
         },
@@ -270,12 +280,16 @@ export function defineThreeDAnything(): void {
       this.recenter();
     }
 
+    reacquire(){
+      this.recenter();
+      this.tracker.reacquire();
+    }
+
     recenter() {
       this.drag = undefined;
       this.pointer = home();
       this.motion.reset();
       this.display = new DisplayMotion();
-      this.capture?.reset?.();
       this.invalidate();
     }
   }

@@ -1,3 +1,4 @@
+import type {TrackingController} from './tracking.js';
 import {cameraReader} from './fusion.js';
 import {localReader} from './local.js';
 import type { Sample } from './motion.js';
@@ -52,7 +53,7 @@ export async function startBrowser(
   onError: (e: Error) => void,
   signal: AbortSignal,
   assets: BrowserAssets = defaults,
-  ui?: {video: HTMLVideoElement; local:boolean; faceLock?:boolean; automatic?:boolean; onFallback?:()=>void; notify:(message:string)=>void; reset?:()=>void; choose?:(x:number,y:number)=>void},
+  ui?: {tracking?:TrackingController; onAspect?:(ratio:number)=>void; video: HTMLVideoElement; local:boolean; faceLock?:boolean; automatic?:boolean; onFallback?:()=>void; notify:(message:string)=>void; reset?:()=>void; choose?:(x:number,y:number)=>void},
 ): Promise<void> {
   if (signal.aborted) return;
   const policy=(document as Document & {permissionsPolicy?:{allowsFeature:(name:string)=>boolean};featurePolicy?:{allowsFeature:(name:string)=>boolean}});
@@ -69,6 +70,39 @@ export async function startBrowser(
   let warmup = 0;
   let lastFrame=0;
   let loading = false;
+  const state=ui?.tracking;
+  let aspect=0;
+  let restarting=false;
+  let freshness:ReturnType<typeof setTimeout>|undefined;
+  function checkFreshness(){
+    if(stopped||!state||state.lastSeenMs===null)return;
+    const now=performance.now(),age=now-lastFrame;
+    if(age>=180)state.frame(false,now);
+    if(!stopped&&age<=700)freshness=setTimeout(checkFreshness,Math.ceil((age<180?180:701)-age));
+    else freshness=undefined;
+  }
+  function geometry(){
+    if(stopped||!video.videoWidth||!video.videoHeight)return;
+    const next=video.videoHeight/video.videoWidth;
+    if(next===aspect)return;
+    const changed=aspect!==0;
+    aspect=next;
+    ui?.onAspect?.(next);
+    if(changed&&running&&ui?.local)restart();
+  }
+  function emit(sample:Sample|null){
+    if(stopped)return;
+    onSample(sample);
+    if(!stopped&&state){
+      state.frame(!!sample,performance.now(),face?.quality,face?.hint);
+      if(sample&&!stopped&&freshness===undefined)freshness=setTimeout(checkFreshness,180);
+    }
+  }
+  function restart(){
+    if(stopped||restarting||!running)return;
+    restarting=true;
+    try{enableLocal()}catch(error){fail(error)}finally{restarting=false}
+  }
   function fallback(error:unknown){
     if(stopped)return;
     if(!ui?.automatic)return fail(error);
@@ -81,8 +115,13 @@ export async function startBrowser(
     if (stopped) return;
     face?.close();
     face=undefined;
+    local=undefined;
+    clearTimeout(freshness);
+    freshness=undefined;
+    state?.begin(ui?.faceLock?'face':'manual',restart);
+    if(stopped)return;
     if(ui?.faceLock){
-      try{face=cameraReader(onSample,ui.notify,fallback)}
+      try{face=cameraReader(emit,ui.notify,fallback)}
       catch(error){fallback(error);return}
       if(stopped)face.close();
       else ui.choose=face.choose;
@@ -114,11 +153,13 @@ export async function startBrowser(
   function stop() {
     if (stopped) return;
     stopped = true;
+    clearTimeout(freshness);
+    video.removeEventListener?.('resize',geometry);
     face?.close();
     face=undefined;
     clearTimeout(timer);
     clearTimeout(promptHint);
-    if (ui?.reset === enableLocal){ ui.reset = undefined; ui.choose=undefined; }
+    if (ui?.reset === restart){ ui.reset = undefined; ui.choose=undefined; }
     signal.removeEventListener('abort', abort);
     if (frame !== undefined) {
       if (perFrame) video.cancelVideoFrameCallback(frame);
@@ -136,6 +177,7 @@ export async function startBrowser(
     stream = undefined;
     tracker?.close();
     tracker = undefined;
+    state?.begin('off');
   }
 
   function abort() {
@@ -171,13 +213,16 @@ export async function startBrowser(
     if (stopped) return;
     try {
       if (video.readyState >= 2 && (perFrame || video.currentTime !== lastTime)) {
+        geometry();
+        if(stopped)return;
         lastFrame=performance.now();
         lastTime = video.currentTime;
         if(tracker){
           const result = tracker.detectForVideo(video, performance.now());
-          onSample(measure(result.faceLandmarks[0], video.videoWidth, video.videoHeight));
+          emit(measure(result.faceLandmarks[0], video.videoWidth, video.videoHeight));
         }else if(face)face.tick(video);
-        else if(local && performance.now()>=warmup)onSample(local(video));
+        else if(local && performance.now()>=warmup)emit(local(video));
+        if(!stopped)state?.recordFrame(performance.now()-lastFrame);
       }
       // Schedule only after detection, skipping frames missed during inference.
       schedule();
@@ -210,15 +255,18 @@ export async function startBrowser(
     const tracks = stream.getTracks();
     if (!tracks.length || tracks.some(track => track.readyState === 'ended')) return disconnected();
     for (const track of tracks) track.addEventListener('ended', disconnected);
+    video.addEventListener?.('resize',geometry);
     video.srcObject = stream;
     timer = setTimeout(() => fail(Error('Camera playback timed out. Close other camera apps and retry.')), 12000);
     await video.play();
     if (stopped) return;
     clearTimeout(timer);
+    geometry();
     if (ui?.local) {
-      ui.reset = enableLocal;
+      ui.reset = restart;
       enableLocal();
     } else {
+      state?.begin('mediapipe');
       ui?.notify('Camera on. Loading MediaPipe…');
       if (stopped) return;
       loading = true;

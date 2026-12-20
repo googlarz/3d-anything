@@ -1,3 +1,4 @@
+import {TrackingController} from './tracking.js';
 import {Motion,DisplayMotion,startBrowser,type Sample} from './index.js';
 import {init} from './render.js';
 import {readGLB,MAX_GLB_BYTES} from './glb.js';
@@ -37,7 +38,13 @@ function showError(message:string){
   hint.textContent=message;
 }
 error.onclick=()=>error.hidden=true;
-const ui:{video:HTMLVideoElement;local:boolean;faceLock:boolean;automatic?:boolean;onFallback?:()=>void;notify:(msg:string)=>void;reset?:()=>void;choose?:(x:number,y:number)=>void}={
+const tracking=new TrackingController();
+const ui:{tracking:TrackingController;onAspect:(ratio:number)=>void;video:HTMLVideoElement;local:boolean;faceLock:boolean;automatic?:boolean;onFallback?:()=>void;notify:(msg:string)=>void;reset?:()=>void;choose?:(x:number,y:number)=>void}={
+  tracking,
+  onAspect:ratio=>{
+    preview.style.aspectRatio=String(1/ratio);
+    if(session){motion=cameraMotion();resetGuide()}
+  },
   video:el('feed') as HTMLVideoElement,local:false,faceLock:false,
   notify(msg){
     hint.textContent=msg;
@@ -93,12 +100,6 @@ preview.onclick=e=>{
   ui.choose(x,y);
   tag('Finding viewer','wait');
   hint.textContent='Look at the camera and hold still for a moment.';
-};
-ui.video.onloadedmetadata=()=>{
-  if(ui.video.videoWidth&&ui.video.videoHeight){
-    preview.style.aspectRatio=String(ui.video.videoWidth/ui.video.videoHeight);
-    if(session){motion=cameraMotion();resetGuide()}
-  }
 };
 function setTour(value:boolean){
   tour=value;
@@ -399,7 +400,8 @@ function frame(time:number){
   if(index===5)draw.orient(rotation.x,rotation.y,rotation.scale);
   draw(index,pose,time);
   if(session&&everDetected){
-    if(time-lastFace>700)tag('Looking for viewer','wait');
+    if(tracking.status==='ambiguous')tag('Multiple faces · click to select','wait');
+    else if(time-lastFace>700)tag('Looking for viewer','wait');
     else if(time-lastFace>180)tag('Holding position','wait');
     else if(!ready)tag('Calibrating','wait');
     else tag(ui.local&&!ui.faceLock?'Manual target':'Tracking live');
@@ -408,12 +410,15 @@ function frame(time:number){
   if(report&&!stats.hidden){
     const {fps,p95,samples,coverage,gap}=report;
     const total=session?continuity.summary(time):null;
+    const processing=tracking.processingP95Ms;
     stats.textContent=fps+' FPS · p95 '+p95+' ms'+
       (session?'\n'+samples+' samples/s · '+(coverage??0)+'% valid\nLongest gap '+gap+' ms':'')+
       (total?'\nSession '+total.seconds+'s · '+total.validPercent+'% valid\nGaps >200ms '+total.gaps+' · max '+total.longestMs+'ms':'')+
       '\nXYZ cm  '+[pose.x,pose.y,pose.z].map(v=>(v*100).toFixed(1)).join('  ')+
       (session?'\n'+(ui.faceLock?'Face lock':ui.local?'Manual target':provider.value==='mac'?'Apple Vision':'MediaPipe')+
+        (tracking.confidence===null?'':' · match '+Math.round(100*tracking.confidence)+'%')+
         (motion.estimatedDistance?' · ~'+Math.round(motion.estimatedDistance*100)+' cm neutral':''):'')+
+      (processing===null?'':'\nFrame processing p95 '+processing.toFixed(1)+' ms')+
       '\nRender scale '+draw.quality().toFixed(2)+'×';
   }
   requestAnimationFrame(frame);

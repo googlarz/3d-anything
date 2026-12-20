@@ -42,6 +42,7 @@ function normalize(values: Float32Array) {
 export class Patch {
   private reference = new Float32Array(points);
   private sparse = new Float32Array(9 * 7);
+  get quality(){return Math.max(0,Math.min(1,this.last.score))}
   private initialized = false;
   private distractors = new Uint8Array(width*height);
   private tileMean = new Float32Array(4);

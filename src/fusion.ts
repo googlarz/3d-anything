@@ -20,6 +20,13 @@ export class FaceLock {
   private lockedAt=-Infinity;
   private lastCandidate=-Infinity;
   private misses=0;
+  private period=1000/30;
+  get quality(){return this.patch?.quality??null}
+  get hint(){
+    if(this.ambiguous||this.tied)return 'ambiguous' as const;
+    if(this.pending)return 'confirming' as const;
+    return undefined;
+  }
   private offsetX=0;
   private offsetY=0;
   private patchWidth=.28;
@@ -28,12 +35,15 @@ export class FaceLock {
   private lastChecked=-Infinity;
   private severalAt=-Infinity;
   private ambiguous=false;
+  private tied=false;
   private choice?:{x:number;y:number;at:number};
 
   // Let a viewer choose a region when the camera sees several faces.
   // This overrides geometry only, without recognizing anyone.
   choose(x:number,y:number,time:number){
     this.choice={x,y,at:time};
+    this.tied=false;
+    this.period=1000/30;
     this.patch=undefined;
     this.box=this.pending=this.anchor=this.anchorFrame=undefined;
     this.ambiguous=false;
@@ -51,11 +61,14 @@ export class FaceLock {
 
   observe(boxes:Box[],time:number,frame?:Uint8Array){
     if(time<=this.lastChecked)return;
+    if(this.choice && time<this.choice.at)return;
     this.lastChecked=time;
+    this.tied=false;
     // A previous face size is only a short-lived geometric prior. A viewer
     // returning farther from the screen must be able to acquire a fresh lock.
     if(time-this.lastGood>2600 && time-this.lastDetection>2600){
       this.patch=undefined;
+      this.ambiguous=false;
       this.box=undefined;
       this.anchor=undefined;
       this.anchorFrame=undefined;
@@ -70,7 +83,6 @@ export class FaceLock {
       this.ambiguous=true;
       return;
     }
-    if(this.choice && time<this.choice.at)return;
     if(this.choice && time-this.choice.at>3000)this.choice=undefined;
     const prev=this.box;
     let best:Box|undefined, cost=Infinity,runnerUp=Infinity;
@@ -88,10 +100,16 @@ export class FaceLock {
       if(score<cost){runnerUp=cost;best=box;cost=score}
       else runnerUp=Math.min(runnerUp,score);
     }
-    if(!best || runnerUp-cost<.032){this.pending=undefined;return}
+    this.tied=!!best&&runnerUp-cost<.032;
+    if(!best || this.tied){this.pending=undefined;return}
     const near=prev && distance(prev,best)<Math.max(.026,prev.size*.24);
     if(this.patch && near && this.misses<2){
       this.lastDetection=time;
+      this.pending=undefined;
+      return;
+    }
+    // A competing box must not reseed a healthy patch mid-crossing.
+    if(this.patch&&!near&&time-this.severalAt<1900){
       this.pending=undefined;
       return;
     }
@@ -130,10 +148,17 @@ export class FaceLock {
       this.misses=0;
     }
     if(!this.patch||!this.box)return null;
+    // Match the display hold time, independent of frame rate. Preserve
+    // the original template longer during crossings to avoid a handoff.
+    const gap=time-this.lastGood;
+    if(time-Math.max(this.lastGood,this.lockedAt)>700 && time-this.severalAt>1900){
+      this.patch=undefined;
+      this.ambiguous=false;
+      return null;
+    }
     const sample=this.patch.read(gray);
     if(!sample){
       this.misses++;
-      if(this.misses>12 && time-this.severalAt>1900)this.patch=undefined;
       return null;
     }
     if(this.ambiguous){
@@ -148,11 +173,13 @@ export class FaceLock {
     // A frontal detector can go quiet on a sustained tilt. Keep an
     // uninterrupted match to the original template while the field is
     // otherwise empty. A gap or a competing detection requires validation.
-    const continuous=time-this.lastGood<150 && this.misses===0 && time-this.lastCandidate>1200;
+    const tolerance=this.patch.quality>=.9?clamp(this.period*2.5,200,450):150;
+    const continuous=gap<tolerance && this.misses===0 && time-this.lastCandidate>1200;
     if(!continuous && time-this.lastDetection>2200 && time-this.lockedAt>2200){
       this.patch=undefined;
       return null;
     }
+    if(!this.misses&&gap>0&&gap<=200&&!anchor)this.period+=.2*(gap-this.period);
     this.misses=0;
     this.box=box;
     this.lastGood=time;
@@ -246,6 +273,8 @@ export function cameraReader(emit:(value:Sample|null)=>void,notify:(message:stri
   notify('Face the camera for a moment. Tracking starts automatically.');
   return {
     close,
+    get quality(){return lock.quality},
+    get hint(){return lock.hint},
     choose(x:number,y:number){
       lock.choose(x,y,performance.now());
       if(!busy)started=-Infinity;

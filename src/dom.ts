@@ -1,3 +1,4 @@
+import {TrackingController,deliver} from './tracking.js';
 import {startBrowser} from './browser.js';
 import {Motion, DisplayMotion} from './motion.js';
 
@@ -20,7 +21,7 @@ export function createController(surface:HTMLElement, onError?:(error:Error)=>vo
     frame=undefined;
     const target=session?motion.read(time):pointer;
     eye=display.step(target,time,session?1.15:.8);
-    for(const fn of listeners)fn(eye);
+    for(const fn of listeners)deliver(fn,{...eye},onError);
     if(session||Math.hypot(target.x-eye.x,target.y-eye.y)>.00001)wake();
   }
   function point(e:PointerEvent){
@@ -36,25 +37,29 @@ export function createController(surface:HTMLElement, onError?:(error:Error)=>vo
   surface.addEventListener('pointermove',point);
   surface.addEventListener('pointerleave',center);
   document.addEventListener('visibilitychange',hidden);
+  const tracking=new TrackingController();
   return {
+    get status(){return tracking.status},
+    get trackingMode(){return tracking.trackingMode},
+    get lastSeenMs(){return tracking.lastSeenMs},
+    get processingP95Ms(){return tracking.processingP95Ms},
+    get confidence(){return tracking.confidence},
+    onTrackingChange:tracking.onTrackingChange,
+    reacquire(){check();motion.reset();tracking.reacquire()},
     get eye(){return {...eye}},
     get active(){return !!session},
     subscribe(fn:(eye:View)=>void){
-      check();listeners.add(fn);fn(eye);wake();
+      check();listeners.add(fn);deliver(fn,{...eye},onError);wake();
       return ()=>{listeners.delete(fn)};
     },
     async start(){
       check();if(session)return;
       const owner=session=new AbortController();
       const video=document.createElement('video');
-      video.onloadedmetadata=()=>{
-        if(session===owner&&video.videoWidth&&video.videoHeight)
-          motion=new Motion(video.videoHeight/video.videoWidth,true);
-      };
       try{
         await startBrowser(s=>motion.push(s&&{...s,span:.115},performance.now()),
           error=>{if(session===owner){stop();onError?.(error)}},owner.signal,undefined,
-          {video,local:true,faceLock:true,automatic:true,onFallback:()=>motion.reset(),notify(){}});
+          {video,tracking,onAspect:ratio=>{motion=new Motion(ratio,true)},local:true,faceLock:true,automatic:true,onFallback:()=>motion.reset(),notify(){}});
         if(session===owner)wake();
       }catch(error){if(session===owner)stop();throw error}
     },
@@ -62,7 +67,7 @@ export function createController(surface:HTMLElement, onError?:(error:Error)=>vo
     recenter(){check();motion.reset();center()},
     dispose(){
       if(disposed)return;
-      disposed=true;stop();listeners.clear();
+      disposed=true;tracking.dispose();stop();listeners.clear();
       if(frame!==undefined)cancelAnimationFrame(frame);
       surface.removeEventListener('pointermove',point);
       surface.removeEventListener('pointerleave',center);
@@ -95,6 +100,6 @@ export function enable(root:HTMLElement=document.body, shared?:Controller){
   const off=controller.subscribe(paint);
   const observer=new MutationObserver(refresh);
   observer.observe(root,{childList:true,subtree:true,attributes:true,attributeFilter:['data-depth']});
-  return {controller,refresh,start:controller.start,stop:controller.stop,recenter:controller.recenter,
+  return {controller,refresh,start:controller.start,stop:controller.stop,recenter:controller.recenter,reacquire:controller.reacquire,
     dispose(){observer.disconnect();off();restore();if(!shared)controller.dispose()}};
 }

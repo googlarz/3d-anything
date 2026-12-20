@@ -929,9 +929,12 @@ var __exportStar = (this && this.__exportStar) || function(m, exports) {
     for (var p in m) if (p !== "default" && !Object.prototype.hasOwnProperty.call(exports, p)) __createBinding(exports, m, p);
 };
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.TrackingController = void 0;
 __exportStar(require("./core.js"), exports);
 __exportStar(require("./motion.js"), exports);
 __exportStar(require("./browser.js"), exports);
+var tracking_js_1 = require("./tracking.js");
+Object.defineProperty(exports, "TrackingController", { enumerable: true, get: function () { return tracking_js_1.TrackingController; } });
 __exportStar(require("./sdk.js"), exports);
 __exportStar(require("./element.js"), exports);
 __exportStar(require("./glb.js"), exports);
@@ -1207,6 +1210,96 @@ class DisplayMotion {
 }
 exports.DisplayMotion = DisplayMotion;
 
+},"./tracking.js":function(exports,require){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.TrackingController = void 0;
+exports.deliver = deliver;
+function deliver(callback, value, report) {
+    try {
+        callback(value);
+    }
+    catch (e) {
+        const error = e instanceof Error ? e : new Error(String(e));
+        try {
+            if (report)
+                report(error);
+            else
+                console.error(error);
+        }
+        catch (handlerError) {
+            console.error(handlerError);
+        }
+    }
+}
+/** Capture state, independent of calibration and display refresh rate. */
+class TrackingController {
+    listeners = new Set();
+    // Bounded timings only. Excludes asynchronous worker and display latency.
+    times = [];
+    cursor = 0;
+    recordFrame(ms) {
+        if (!Number.isFinite(ms) || ms < 0)
+            return;
+        this.times[this.cursor] = ms;
+        this.cursor = (this.cursor + 1) % 120;
+    }
+    get processingP95Ms() {
+        const sorted = this.times.slice().sort((a, b) => a - b);
+        return sorted[Math.ceil(sorted.length * .95) - 1] ?? null;
+    }
+    mode = 'off';
+    phase = 'idle';
+    seen = null;
+    score = null;
+    resetTarget;
+    get status() { return this.phase; }
+    get trackingMode() { return this.mode; }
+    get lastSeenMs() { return this.seen; }
+    get confidence() { return this.score; }
+    snapshot() {
+        return { status: this.phase, trackingMode: this.mode, lastSeenMs: this.seen, confidence: this.score };
+    }
+    onTrackingChange = (fn) => {
+        this.listeners.add(fn);
+        deliver(fn, this.snapshot());
+        return () => { this.listeners.delete(fn); };
+    };
+    transition(next, force = false) {
+        if (!force && this.phase === next)
+            return;
+        this.phase = next;
+        const state = this.snapshot();
+        for (const fn of this.listeners)
+            deliver(fn, { ...state });
+    }
+    begin(mode, reset) {
+        this.times = [];
+        this.cursor = 0;
+        this.mode = mode;
+        this.resetTarget = reset;
+        this.seen = this.score = null;
+        this.transition(mode === 'off' ? 'idle' : 'searching', true);
+    }
+    reacquire() { this.resetTarget?.(); }
+    dispose() { this.listeners.clear(); this.begin('off'); }
+    frame(valid, time, quality = null, hint) {
+        if (this.mode === 'off')
+            return;
+        if (valid) {
+            this.seen = time;
+            this.score = quality;
+            this.transition('tracking');
+        }
+        else {
+            this.score = null;
+            const age = this.seen === null ? Infinity : time - this.seen;
+            this.transition(hint ?? (this.seen === null ? 'searching' : age < 180 ? 'uncertain' : age <= 700 ? 'recovering' : 'lost'));
+        }
+    }
+}
+exports.TrackingController = TrackingController;
+
 },"./browser.js":function(exports,require){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -1253,6 +1346,57 @@ async function startBrowser(onSample, onError, signal, assets = defaults, ui) {
     let warmup = 0;
     let lastFrame = 0;
     let loading = false;
+    const state = ui?.tracking;
+    let aspect = 0;
+    let restarting = false;
+    let freshness;
+    function checkFreshness() {
+        if (stopped || !state || state.lastSeenMs === null)
+            return;
+        const now = performance.now(), age = now - lastFrame;
+        if (age >= 180)
+            state.frame(false, now);
+        if (!stopped && age <= 700)
+            freshness = setTimeout(checkFreshness, Math.ceil((age < 180 ? 180 : 701) - age));
+        else
+            freshness = undefined;
+    }
+    function geometry() {
+        if (stopped || !video.videoWidth || !video.videoHeight)
+            return;
+        const next = video.videoHeight / video.videoWidth;
+        if (next === aspect)
+            return;
+        const changed = aspect !== 0;
+        aspect = next;
+        ui?.onAspect?.(next);
+        if (changed && running && ui?.local)
+            restart();
+    }
+    function emit(sample) {
+        if (stopped)
+            return;
+        onSample(sample);
+        if (!stopped && state) {
+            state.frame(!!sample, performance.now(), face?.quality, face?.hint);
+            if (sample && !stopped && freshness === undefined)
+                freshness = setTimeout(checkFreshness, 180);
+        }
+    }
+    function restart() {
+        if (stopped || restarting || !running)
+            return;
+        restarting = true;
+        try {
+            enableLocal();
+        }
+        catch (error) {
+            fail(error);
+        }
+        finally {
+            restarting = false;
+        }
+    }
     function fallback(error) {
         if (stopped)
             return;
@@ -1273,9 +1417,15 @@ async function startBrowser(onSample, onError, signal, assets = defaults, ui) {
             return;
         face?.close();
         face = undefined;
+        local = undefined;
+        clearTimeout(freshness);
+        freshness = undefined;
+        state?.begin(ui?.faceLock ? 'face' : 'manual', restart);
+        if (stopped)
+            return;
         if (ui?.faceLock) {
             try {
-                face = (0, fusion_js_1.cameraReader)(onSample, ui.notify, fallback);
+                face = (0, fusion_js_1.cameraReader)(emit, ui.notify, fallback);
             }
             catch (error) {
                 fallback(error);
@@ -1312,11 +1462,13 @@ async function startBrowser(onSample, onError, signal, assets = defaults, ui) {
         if (stopped)
             return;
         stopped = true;
+        clearTimeout(freshness);
+        video.removeEventListener?.('resize', geometry);
         face?.close();
         face = undefined;
         clearTimeout(timer);
         clearTimeout(promptHint);
-        if (ui?.reset === enableLocal) {
+        if (ui?.reset === restart) {
             ui.reset = undefined;
             ui.choose = undefined;
         }
@@ -1339,6 +1491,7 @@ async function startBrowser(onSample, onError, signal, assets = defaults, ui) {
         stream = undefined;
         tracker?.close();
         tracker = undefined;
+        state?.begin('off');
     }
     function abort() {
         stop();
@@ -1376,16 +1529,21 @@ async function startBrowser(onSample, onError, signal, assets = defaults, ui) {
             return;
         try {
             if (video.readyState >= 2 && (perFrame || video.currentTime !== lastTime)) {
+                geometry();
+                if (stopped)
+                    return;
                 lastFrame = performance.now();
                 lastTime = video.currentTime;
                 if (tracker) {
                     const result = tracker.detectForVideo(video, performance.now());
-                    onSample(measure(result.faceLandmarks[0], video.videoWidth, video.videoHeight));
+                    emit(measure(result.faceLandmarks[0], video.videoWidth, video.videoHeight));
                 }
                 else if (face)
                     face.tick(video);
                 else if (local && performance.now() >= warmup)
-                    onSample(local(video));
+                    emit(local(video));
+                if (!stopped)
+                    state?.recordFrame(performance.now() - lastFrame);
             }
             // Schedule only after detection, skipping frames missed during inference.
             schedule();
@@ -1420,17 +1578,20 @@ async function startBrowser(onSample, onError, signal, assets = defaults, ui) {
             return disconnected();
         for (const track of tracks)
             track.addEventListener('ended', disconnected);
+        video.addEventListener?.('resize', geometry);
         video.srcObject = stream;
         timer = setTimeout(() => fail(Error('Camera playback timed out. Close other camera apps and retry.')), 12000);
         await video.play();
         if (stopped)
             return;
         clearTimeout(timer);
+        geometry();
         if (ui?.local) {
-            ui.reset = enableLocal;
+            ui.reset = restart;
             enableLocal();
         }
         else {
+            state?.begin('mediapipe');
             ui?.notify('Camera on. Loading MediaPipe…');
             if (stopped)
                 return;
@@ -1485,6 +1646,7 @@ async function startBrowser(onSample, onError, signal, assets = defaults, ui) {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.spatialize = spatialize;
+const tracking_js_1 = require("./tracking.js");
 const core_js_1 = require("./core.js");
 const motion_js_1 = require("./motion.js");
 const browser_js_1 = require("./browser.js");
@@ -1509,7 +1671,15 @@ function spatialize(options) {
         display = new motion_js_1.DisplayMotion();
         motion = new motion_js_1.Motion(options.frameAspect, true, options.calibration || undefined);
     }
+    const tracking = new tracking_js_1.TrackingController();
     return {
+        get status() { return tracking.status; },
+        get trackingMode() { return tracking.trackingMode; },
+        get lastSeenMs() { return tracking.lastSeenMs; },
+        get processingP95Ms() { return tracking.processingP95Ms; },
+        get confidence() { return tracking.confidence; },
+        onTrackingChange: tracking.onTrackingChange,
+        reacquire() { check(); motion.reset(); tracking.reacquire(); },
         get ready() { return motion.ready; },
         get estimatedDistance() { return motion.estimatedDistance; },
         async start() {
@@ -1523,10 +1693,6 @@ function spatialize(options) {
                 let manual = mode === 'manual';
                 const setup = () => new motion_js_1.Motion(options.frameAspect ?? (video.videoHeight / video.videoWidth || 9 / 16), true, manual || options.calibration === false ? undefined : { fixedDepth: mode !== 'mediapipe' && !options.trackDepth, ...options.calibration });
                 motion = setup();
-                video.onloadedmetadata = () => {
-                    if (stream === session && video.videoWidth && video.videoHeight)
-                        motion = setup();
-                };
                 await (0, browser_js_1.startBrowser)(sample => {
                     const fixedDepth = (manual || options.calibration === false) && mode !== 'mediapipe' && !options.trackDepth;
                     motion.push(sample && fixedDepth ? { ...sample, span: .115 } : sample, performance.now());
@@ -1536,7 +1702,7 @@ function spatialize(options) {
                         options.onError?.(err);
                     }
                 }, session.signal, options.assets, {
-                    video, local: mode !== 'mediapipe', faceLock: mode === 'face' || mode === 'auto', automatic: mode === 'auto',
+                    video, tracking, onAspect: () => { motion = setup(); }, local: mode !== 'mediapipe', faceLock: mode === 'face' || mode === 'auto', automatic: mode === 'auto',
                     onFallback: () => { manual = true; motion = setup(); },
                     notify: message => options.onStatus?.(message)
                 });
@@ -1555,6 +1721,7 @@ function spatialize(options) {
             (0, core_js_1.applyThreeCamera)(camera, eye, options.width, options.height);
             return eye;
         },
+        recenter() { check(); motion.reset(); },
         recalibrate() { check(); motion.reset(); },
         stop,
         dispose() {
@@ -1562,6 +1729,7 @@ function spatialize(options) {
                 return;
             stop();
             disposed = true;
+            tracking.dispose();
             camera.position.set(p.x, p.y, p.z);
             q.set(...rotation);
             camera.updateMatrixWorld(true);
@@ -1618,6 +1786,7 @@ function normalize(values) {
 class Patch {
     reference = new Float32Array(points);
     sparse = new Float32Array(9 * 7);
+    get quality() { return Math.max(0, Math.min(1, this.last.score)); }
     initialized = false;
     distractors = new Uint8Array(width * height);
     tileMean = new Float32Array(4);
@@ -2189,6 +2358,7 @@ function readGLB(bytes) {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.defineThreeDAnything = defineThreeDAnything;
+const tracking_js_1 = require("./tracking.js");
 const browser_js_1 = require("./browser.js");
 const motion_js_1 = require("./motion.js");
 const render_js_1 = require("./render.js");
@@ -2211,6 +2381,8 @@ function defineThreeDAnything() {
         model = null;
         pointer = home();
         drag;
+        tracker = new tracking_js_1.TrackingController();
+        get tracking() { return this.tracker; }
         motion = new motion_js_1.Motion(9 / 16, true);
         display = new motion_js_1.DisplayMotion();
         capture;
@@ -2248,7 +2420,8 @@ function defineThreeDAnything() {
             this.toggle.type = reset.type = 'button';
             this.toggle.textContent = 'Start camera';
             reset.textContent = 'Recenter';
-            reset.onclick = () => this.recenter();
+            reset.title = 'Recenter and find the target again';
+            reset.onclick = () => this.reacquire();
             this.toggle.onclick = () => {
                 if (this.session)
                     this.stopCamera();
@@ -2408,7 +2581,9 @@ function defineThreeDAnything() {
             this.preview.replaceChildren(video);
             this.preview.hidden = false;
             const capture = this.capture = {
-                video, local: true, faceLock: true, automatic: true, onFallback: () => this.motion.reset(),
+                video, tracking: this.tracker,
+                onAspect: ratio => { this.motion = new motion_js_1.Motion(ratio, true); },
+                local: true, faceLock: true, automatic: true, onFallback: () => this.motion.reset(),
                 notify: message => {
                     if (!session.signal.aborted)
                         this.status.textContent = message;
@@ -2446,12 +2621,15 @@ function defineThreeDAnything() {
                 this.status.textContent = help;
             this.recenter();
         }
+        reacquire() {
+            this.recenter();
+            this.tracker.reacquire();
+        }
         recenter() {
             this.drag = undefined;
             this.pointer = home();
             this.motion.reset();
             this.display = new motion_js_1.DisplayMotion();
-            this.capture?.reset?.();
             this.invalidate();
         }
     }
@@ -2481,6 +2659,15 @@ class FaceLock {
     lockedAt = -Infinity;
     lastCandidate = -Infinity;
     misses = 0;
+    period = 1000 / 30;
+    get quality() { return this.patch?.quality ?? null; }
+    get hint() {
+        if (this.ambiguous || this.tied)
+            return 'ambiguous';
+        if (this.pending)
+            return 'confirming';
+        return undefined;
+    }
     offsetX = 0;
     offsetY = 0;
     patchWidth = .28;
@@ -2489,11 +2676,14 @@ class FaceLock {
     lastChecked = -Infinity;
     severalAt = -Infinity;
     ambiguous = false;
+    tied = false;
     choice;
     // Let a viewer choose a region when the camera sees several faces.
     // This overrides geometry only, without recognizing anyone.
     choose(x, y, time) {
         this.choice = { x, y, at: time };
+        this.tied = false;
+        this.period = 1000 / 30;
         this.patch = undefined;
         this.box = this.pending = this.anchor = this.anchorFrame = undefined;
         this.ambiguous = false;
@@ -2510,11 +2700,15 @@ class FaceLock {
     observe(boxes, time, frame) {
         if (time <= this.lastChecked)
             return;
+        if (this.choice && time < this.choice.at)
+            return;
         this.lastChecked = time;
+        this.tied = false;
         // A previous face size is only a short-lived geometric prior. A viewer
         // returning farther from the screen must be able to acquire a fresh lock.
         if (time - this.lastGood > 2600 && time - this.lastDetection > 2600) {
             this.patch = undefined;
+            this.ambiguous = false;
             this.box = undefined;
             this.anchor = undefined;
             this.anchorFrame = undefined;
@@ -2531,8 +2725,6 @@ class FaceLock {
             this.ambiguous = true;
             return;
         }
-        if (this.choice && time < this.choice.at)
-            return;
         if (this.choice && time - this.choice.at > 3000)
             this.choice = undefined;
         const prev = this.box;
@@ -2560,13 +2752,19 @@ class FaceLock {
             else
                 runnerUp = Math.min(runnerUp, score);
         }
-        if (!best || runnerUp - cost < .032) {
+        this.tied = !!best && runnerUp - cost < .032;
+        if (!best || this.tied) {
             this.pending = undefined;
             return;
         }
         const near = prev && distance(prev, best) < Math.max(.026, prev.size * .24);
         if (this.patch && near && this.misses < 2) {
             this.lastDetection = time;
+            this.pending = undefined;
+            return;
+        }
+        // A competing box must not reseed a healthy patch mid-crossing.
+        if (this.patch && !near && time - this.severalAt < 1900) {
             this.pending = undefined;
             return;
         }
@@ -2609,11 +2807,17 @@ class FaceLock {
         }
         if (!this.patch || !this.box)
             return null;
+        // Match the display hold time, independent of frame rate. Preserve
+        // the original template longer during crossings to avoid a handoff.
+        const gap = time - this.lastGood;
+        if (time - Math.max(this.lastGood, this.lockedAt) > 700 && time - this.severalAt > 1900) {
+            this.patch = undefined;
+            this.ambiguous = false;
+            return null;
+        }
         const sample = this.patch.read(gray);
         if (!sample) {
             this.misses++;
-            if (this.misses > 12 && time - this.severalAt > 1900)
-                this.patch = undefined;
             return null;
         }
         if (this.ambiguous) {
@@ -2628,11 +2832,14 @@ class FaceLock {
         // A frontal detector can go quiet on a sustained tilt. Keep an
         // uninterrupted match to the original template while the field is
         // otherwise empty. A gap or a competing detection requires validation.
-        const continuous = time - this.lastGood < 150 && this.misses === 0 && time - this.lastCandidate > 1200;
+        const tolerance = this.patch.quality >= .9 ? clamp(this.period * 2.5, 200, 450) : 150;
+        const continuous = gap < tolerance && this.misses === 0 && time - this.lastCandidate > 1200;
         if (!continuous && time - this.lastDetection > 2200 && time - this.lockedAt > 2200) {
             this.patch = undefined;
             return null;
         }
+        if (!this.misses && gap > 0 && gap <= 200 && !anchor)
+            this.period += .2 * (gap - this.period);
         this.misses = 0;
         this.box = box;
         this.lastGood = time;
@@ -2755,6 +2962,8 @@ function cameraReader(emit, notify, onFailure) {
     notify('Face the camera for a moment. Tracking starts automatically.');
     return {
         close,
+        get quality() { return lock.quality; },
+        get hint() { return lock.hint; },
         choose(x, y) {
             lock.choose(x, y, performance.now());
             if (!busy)
@@ -2845,6 +3054,7 @@ function liftShadows(gray) {
 },"./app.js":function(exports,require){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
+const tracking_js_1 = require("./tracking.js");
 const index_js_1 = require("./index.js");
 const render_js_1 = require("./render.js");
 const glb_js_1 = require("./glb.js");
@@ -2884,7 +3094,16 @@ function showError(message) {
     hint.textContent = message;
 }
 error.onclick = () => error.hidden = true;
+const tracking = new tracking_js_1.TrackingController();
 const ui = {
+    tracking,
+    onAspect: ratio => {
+        preview.style.aspectRatio = String(1 / ratio);
+        if (session) {
+            motion = cameraMotion();
+            resetGuide();
+        }
+    },
     video: el('feed'), local: false, faceLock: false,
     notify(msg) {
         hint.textContent = msg;
@@ -2942,15 +3161,6 @@ preview.onclick = e => {
     ui.choose(x, y);
     tag('Finding viewer', 'wait');
     hint.textContent = 'Look at the camera and hold still for a moment.';
-};
-ui.video.onloadedmetadata = () => {
-    if (ui.video.videoWidth && ui.video.videoHeight) {
-        preview.style.aspectRatio = String(ui.video.videoWidth / ui.video.videoHeight);
-        if (session) {
-            motion = cameraMotion();
-            resetGuide();
-        }
-    }
 };
 function setTour(value) {
     tour = value;
@@ -3349,7 +3559,9 @@ function frame(time) {
         draw.orient(rotation.x, rotation.y, rotation.scale);
     draw(index, pose, time);
     if (session && everDetected) {
-        if (time - lastFace > 700)
+        if (tracking.status === 'ambiguous')
+            tag('Multiple faces · click to select', 'wait');
+        else if (time - lastFace > 700)
             tag('Looking for viewer', 'wait');
         else if (time - lastFace > 180)
             tag('Holding position', 'wait');
@@ -3362,12 +3574,15 @@ function frame(time) {
     if (report && !stats.hidden) {
         const { fps, p95, samples, coverage, gap } = report;
         const total = session ? continuity.summary(time) : null;
+        const processing = tracking.processingP95Ms;
         stats.textContent = fps + ' FPS · p95 ' + p95 + ' ms' +
             (session ? '\n' + samples + ' samples/s · ' + (coverage ?? 0) + '% valid\nLongest gap ' + gap + ' ms' : '') +
             (total ? '\nSession ' + total.seconds + 's · ' + total.validPercent + '% valid\nGaps >200ms ' + total.gaps + ' · max ' + total.longestMs + 'ms' : '') +
             '\nXYZ cm  ' + [pose.x, pose.y, pose.z].map(v => (v * 100).toFixed(1)).join('  ') +
             (session ? '\n' + (ui.faceLock ? 'Face lock' : ui.local ? 'Manual target' : provider.value === 'mac' ? 'Apple Vision' : 'MediaPipe') +
+                (tracking.confidence === null ? '' : ' · match ' + Math.round(100 * tracking.confidence) + '%') +
                 (motion.estimatedDistance ? ' · ~' + Math.round(motion.estimatedDistance * 100) + ' cm neutral' : '') : '') +
+            (processing === null ? '' : '\nFrame processing p95 ' + processing.toFixed(1) + ' ms') +
             '\nRender scale ' + draw.quality().toFixed(2) + '×';
     }
     requestAnimationFrame(frame);

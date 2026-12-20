@@ -256,3 +256,48 @@ test('detector load control preserves confirmation and recovers when CPU pressur
   assert.equal(b.interval(78),78);
   assert.equal(b.interval(330),330);
 });
+
+test('short occlusion keeps the original template across camera rates, then expires',()=>{
+  const g=frame(),blank=new Uint8Array(g.length);
+  for(const hz of [6,15,30,60,90,120]){
+    const lock=new FaceLock();
+    lock.observe([box],0,g);
+    lock.observe([box],50,g);
+    const original=lock.read(g,100);
+    assert.ok(original);
+    for(let i=1;i<=hz*.6;i++)assert.equal(lock.read(blank,100+i*1000/hz),null);
+    assert.deepEqual(lock.read(g,710),original,'return at '+hz+' Hz');
+    assert.equal(lock.read(blank,800),null);
+    assert.equal(lock.read(g,1500),null);
+    lock.observe([box],1550,g);
+    assert.equal(lock.read(g,1560),null);
+    lock.observe([box],1600,g);
+    assert.ok(lock.read(g,1610));
+  }
+});
+
+test('strong uninterrupted matches survive slow video and isolated stalls, not long pauses',()=>{
+  for(const hz of [6,15,30,60]){
+    const lock=new FaceLock(),g=frame();
+    lock.observe([box],0,g);
+    lock.observe([box],50,g);
+    for(let i=0;i<=hz*3;i++)assert.ok(lock.read(g,100+i*1000/hz));
+    assert.ok(lock.read(g,3260));
+    assert.equal(lock.read(g,4300),null);
+  }
+});
+
+test('two nearby competing boxes cannot replace a healthy template during a crossing',()=>{
+  const lock=new FaceLock(),g=frame(),other=frame(94);
+  lock.observe([box],0,g);
+  lock.observe([box],50,g);
+  const original=lock.read(g,100);
+  assert.ok(original);
+  for(const time of [180,260]){
+    lock.observe([{...box,x:94/160},{...box,x:.85}],time,other);
+    assert.deepEqual(lock.read(g,time+5),original);
+  }
+  lock.choose(.85,.5,300);
+  lock.observe([box],290,g);
+  assert.equal(lock.read(g,320),null);
+});
