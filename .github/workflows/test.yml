@@ -15,6 +15,8 @@ jobs:
           node-version: 22
       - run: npm ci
       - run: npm test
+      - if: runner.os == 'Linux'
+        run: node scripts/check-depth.mjs
       - run: node scripts/packages.mjs
       - run: git diff --exit-code 3D-Anything.html
       - if: runner.os == 'macOS'

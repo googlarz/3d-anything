@@ -140,7 +140,7 @@ body:is(:fullscreen,.focus) #leave{display:flex}
   </div>
 </section>
 <section class="details" id="details" hidden>
-  <label>Camera source<select id="provider"><option value="mac">Apple Vision · offline</option><option value="auto">Auto · offline</option><option value="face">Face lock · offline</option><option value="local">Manual target · offline</option><option value="web">MediaPipe · web</option></select></label>
+  <label>Camera source<select id="provider"><option value="mac">Apple Vision · offline</option><option value="auto">Auto · offline</option><option value="face">Face lock · offline</option><option value="locked">Player lock · offline</option><option value="local">Manual target · offline</option><option value="web">MediaPipe · web</option></select></label>
   <label>Motion<select id="smoothing"><option value=".65">Fast</option><option value="1.15" selected>Smooth</option><option value="1.55">Steady</option></select></label>
   <label id="zoomLabel"><input id="depth" type="checkbox">Track depth</label>
   <label id="previewLabel"><input id="showPreview" type="checkbox" checked>Show preview</label>
@@ -1071,9 +1071,10 @@ class Motion {
                 // stuck restarting the calibration window on every movement.
                 if (nowMs - this.seen > 275)
                     this.initial = [];
-                this.initial.push({ x, y, span, at: nowMs });
-                if (this.initial.length > 180)
-                    this.initial.shift();
+                // Keep enough elapsed time even for high-rate external trackers.
+                const tail = this.initial[this.initial.length - 1];
+                if (!tail || nowMs - tail.at >= 8)
+                    this.initial.push({ x, y, span, at: nowMs });
             }
             const first = this.candidates[0];
             if (!first || nowMs - this.seen > 250 ||
@@ -1168,7 +1169,9 @@ class Motion {
         // Bridge the interval between samples. Stop predicting on stale input.
         const age = clamp(nowMs - this.seen, 0, 120);
         const extra = clamp(this.period - 42, 0, 14);
-        const lead = Math.min(38 + extra, age + 9) * clamp((120 - age) / (72 - extra), 0, 1);
+        // Compensate for display smoothing only on regular, moving tracks.
+        const boost = clamp((41 - this.period) / 8, 0, 1) * 8;
+        const lead = Math.min(38 + extra, age + 9 + boost * clamp((38 - age) / 12, 0, 1)) * clamp((120 - age) / (72 - extra), 0, 1);
         const factor = Math.min(1, Math.hypot(this.speed.x, this.speed.y) / .00005);
         p.x += clamp(this.speed.x * lead * factor, -.0285, .0285);
         p.y += clamp(this.speed.y * lead * factor, -.0285, .0285);
@@ -1194,7 +1197,16 @@ class DisplayMotion {
     position = { ...home };
     velocity = { x: 0, y: 0, z: 0 };
     last = -Infinity;
+    reset() {
+        this.position = { ...home };
+        this.velocity = { x: 0, y: 0, z: 0 };
+        this.last = -Infinity;
+    }
     step(goal, time, smooth = 1) {
+        if (!Number.isFinite(time) || time <= this.last || !Number.isFinite(smooth) || smooth <= 0 ||
+            !Number.isFinite(goal.x) || !Number.isFinite(goal.y) || !Number.isFinite(goal.z) || goal.z <= 0)
+            return { ...this.position };
+        smooth = clamp(smooth, .1, 10);
         const dt = clamp(time - this.last, 0, 40) / 1000;
         this.last = time;
         for (const axis of ['x', 'y', 'z']) {
@@ -1205,6 +1217,9 @@ class DisplayMotion {
             this.position[axis] = goal[axis] + (offset + c * dt) * decay;
             this.velocity[axis] = (this.velocity[axis] - rate * c * dt) * decay;
         }
+        if (!Number.isFinite(this.position.x + this.position.y + this.position.z +
+            this.velocity.x + this.velocity.y + this.velocity.z))
+            this.reset();
         return { ...this.position };
     }
 }
@@ -1265,13 +1280,19 @@ class TrackingController {
         deliver(fn, this.snapshot());
         return () => { this.listeners.delete(fn); };
     };
+    revision = 0;
     transition(next, force = false) {
         if (!force && this.phase === next)
             return;
         this.phase = next;
         const state = this.snapshot();
-        for (const fn of this.listeners)
-            deliver(fn, { ...state });
+        const revision = ++this.revision;
+        for (const fn of [...this.listeners]) {
+            if (this.revision !== revision)
+                break;
+            if (this.listeners.has(fn))
+                deliver(fn, { ...state });
+        }
     }
     begin(mode, reset) {
         this.times = [];
@@ -1344,7 +1365,7 @@ async function startBrowser(onSample, onError, signal, assets = defaults, ui) {
     let timer;
     let promptHint;
     let warmup = 0;
-    let lastFrame = 0;
+    let startedAt = 0, lastFrame = 0, frameTime = 0, previousFrame = -Infinity;
     let loading = false;
     const state = ui?.tracking;
     let aspect = 0;
@@ -1353,7 +1374,7 @@ async function startBrowser(onSample, onError, signal, assets = defaults, ui) {
     function checkFreshness() {
         if (stopped || !state || state.lastSeenMs === null)
             return;
-        const now = performance.now(), age = now - lastFrame;
+        const now = performance.now(), age = now - previousFrame;
         if (age >= 180)
             state.frame(false, now);
         if (!stopped && age <= 700)
@@ -1370,15 +1391,19 @@ async function startBrowser(onSample, onError, signal, assets = defaults, ui) {
         const changed = aspect !== 0;
         aspect = next;
         ui?.onAspect?.(next);
-        if (changed && running && ui?.local)
-            restart();
+        if (changed && running && ui?.local) {
+            if (ui.targetPolicy === 'locked' && face)
+                face.invalidate();
+            else
+                restart();
+        }
     }
     function emit(sample) {
         if (stopped)
             return;
-        onSample(sample);
+        onSample(sample, frameTime);
         if (!stopped && state) {
-            state.frame(!!sample, performance.now(), face?.quality, face?.hint);
+            state.frame(!!sample, frameTime, face?.quality, face?.hint);
             if (sample && !stopped && freshness === undefined)
                 freshness = setTimeout(checkFreshness, 180);
         }
@@ -1400,7 +1425,7 @@ async function startBrowser(onSample, onError, signal, assets = defaults, ui) {
     function fallback(error) {
         if (stopped)
             return;
-        if (!ui?.automatic)
+        if (!ui?.automatic || ui.targetPolicy === 'locked')
             return fail(error);
         ui.faceLock = false;
         ui.choose = undefined;
@@ -1425,7 +1450,7 @@ async function startBrowser(onSample, onError, signal, assets = defaults, ui) {
             return;
         if (ui?.faceLock) {
             try {
-                face = (0, fusion_js_1.cameraReader)(emit, ui.notify, fallback);
+                face = (0, fusion_js_1.cameraReader)(emit, ui.notify, fallback, ui.targetPolicy);
             }
             catch (error) {
                 fallback(error);
@@ -1518,12 +1543,12 @@ async function startBrowser(onSample, onError, signal, assets = defaults, ui) {
     function checkFrames() {
         if (stopped)
             return;
-        const age = performance.now() - lastFrame;
+        const age = performance.now() - Math.max(previousFrame, startedAt);
         if (age >= 5000)
             return fail(Error('The camera stopped delivering video. Close other camera apps and try again.'));
         timer = setTimeout(checkFrames, Math.max(1, Math.ceil(5000 - age)));
     }
-    function tick() {
+    function tick(_now, metadata) {
         frame = undefined;
         if (stopped)
             return;
@@ -1533,13 +1558,21 @@ async function startBrowser(onSample, onError, signal, assets = defaults, ui) {
                 if (stopped)
                     return;
                 lastFrame = performance.now();
+                // Source timestamps use the DOM high resolution clock when supplied.
+                const capture = metadata?.captureTime;
+                frameTime = capture !== undefined && capture >= 0 && capture <= lastFrame ? capture : lastFrame;
+                if (lastFrame - frameTime > 220 || frameTime <= previousFrame) {
+                    schedule();
+                    return;
+                }
+                previousFrame = frameTime;
                 lastTime = video.currentTime;
                 if (tracker) {
                     const result = tracker.detectForVideo(video, performance.now());
                     emit(measure(result.faceLandmarks[0], video.videoWidth, video.videoHeight));
                 }
                 else if (face)
-                    face.tick(video);
+                    face.tick(video, frameTime);
                 else if (local && performance.now() >= warmup)
                     emit(local(video));
                 if (!stopped)
@@ -1620,7 +1653,7 @@ async function startBrowser(onSample, onError, signal, assets = defaults, ui) {
             return;
         schedule();
         running = true;
-        lastFrame = performance.now();
+        startedAt = performance.now();
         timer = setTimeout(checkFrames, 5000);
         ready();
     }
@@ -1665,7 +1698,9 @@ function spatialize(options) {
         if (disposed)
             throw Error('Controller disposed');
     }
+    let starting;
     function stop() {
+        starting = undefined;
         stream?.abort();
         stream = undefined;
         display = new motion_js_1.DisplayMotion();
@@ -1684,34 +1719,48 @@ function spatialize(options) {
         get estimatedDistance() { return motion.estimatedDistance; },
         async start() {
             check();
-            if (stream)
-                return;
+            if (starting)
+                return starting;
+            if (document.hidden)
+                throw Error('Start the camera in a visible tab');
             const session = stream = new AbortController();
-            try {
-                const video = document.createElement('video');
-                const mode = options.tracking ?? (options.assets ? 'mediapipe' : 'auto');
-                let manual = mode === 'manual';
-                const setup = () => new motion_js_1.Motion(options.frameAspect ?? (video.videoHeight / video.videoWidth || 9 / 16), true, manual || options.calibration === false ? undefined : { fixedDepth: mode !== 'mediapipe' && !options.trackDepth, ...options.calibration });
-                motion = setup();
-                await (0, browser_js_1.startBrowser)(sample => {
-                    const fixedDepth = (manual || options.calibration === false) && mode !== 'mediapipe' && !options.trackDepth;
-                    motion.push(sample && fixedDepth ? { ...sample, span: .115 } : sample, performance.now());
-                }, err => {
-                    if (stream === session) {
+            let resolve, reject;
+            const pending = starting = new Promise((ok, fail) => { resolve = ok; reject = fail; });
+            async function open() {
+                try {
+                    document.addEventListener?.('visibilitychange', () => {
+                        if (document.hidden && stream === session)
+                            stop();
+                    }, { signal: session.signal });
+                    const video = document.createElement('video');
+                    const mode = options.tracking ?? (options.assets ? 'mediapipe' : 'auto');
+                    if (options.targetPolicy === 'locked' && mode !== 'face' && mode !== 'auto')
+                        throw Error('Locked targets require local face tracking');
+                    let manual = mode === 'manual';
+                    const setup = () => new motion_js_1.Motion(options.frameAspect ?? (video.videoHeight / video.videoWidth || 9 / 16), true, manual || options.calibration === false ? undefined : { fixedDepth: mode !== 'mediapipe' && !options.trackDepth, ...options.calibration });
+                    motion = setup();
+                    await (0, browser_js_1.startBrowser)((sample, time) => {
+                        const fixedDepth = (manual || options.calibration === false) && mode !== 'mediapipe' && !options.trackDepth;
+                        motion.push(sample && fixedDepth ? { ...sample, span: .115 } : sample, time);
+                    }, err => {
+                        if (stream === session) {
+                            stop();
+                            options.onError?.(err);
+                        }
+                    }, session.signal, options.assets, {
+                        video, tracking, targetPolicy: options.targetPolicy, onAspect: () => { motion = setup(); }, local: mode !== 'mediapipe', faceLock: mode === 'face' || mode === 'auto', automatic: mode === 'auto',
+                        onFallback: () => { manual = true; motion = setup(); },
+                        notify: message => options.onStatus?.(message)
+                    });
+                }
+                catch (e) {
+                    if (stream === session)
                         stop();
-                        options.onError?.(err);
-                    }
-                }, session.signal, options.assets, {
-                    video, tracking, onAspect: () => { motion = setup(); }, local: mode !== 'mediapipe', faceLock: mode === 'face' || mode === 'auto', automatic: mode === 'auto',
-                    onFallback: () => { manual = true; motion = setup(); },
-                    notify: message => options.onStatus?.(message)
-                });
+                    throw e;
+                }
             }
-            catch (e) {
-                if (stream === session)
-                    stop();
-                throw e;
-            }
+            open().then(resolve, reject);
+            return pending;
         },
         push(sample, now = performance.now()) { check(); motion.push(sample, now); },
         update(now = performance.now()) {
@@ -1820,7 +1869,10 @@ class Patch {
         const age = this.lost - this.lastSweep;
         const returned = this.quietFrame && changed > i * .035;
         this.quietFrame = changed <= i * .035;
-        if (age >= 3 || (age >= 1 && this.lost >= 2 && returned && !this.pending)) {
+        // Skip repeated full-image sweeps on unchanged occluders. A returning
+        // target still triggers the immediate search below.
+        const interval = this.quietFrame && this.lastSweep >= 0 ? 12 : 3;
+        if (age >= interval || (age >= 1 && this.lost >= 2 && returned && !this.pending)) {
             this.lastSweep = this.lost;
             return true;
         }
@@ -1906,10 +1958,10 @@ class Patch {
             }
         return { x: bx, y: by, scale, score: best };
     }
-    score(gray, x, y, s) {
+    score(gray, x, y, s, invalid = -1) {
         if (s < minScale - 1e-9 || s > maxScale + 1e-9 || x < 16 * s || y < 12 * s ||
             x + 16 * s >= width - 1 || y + 12 * s >= height - 1)
-            return -1;
+            return invalid;
         let sum = 0, sq = 0, dot = 0, k = 0;
         for (let j = -12; j <= 12; j += 2) {
             const py = y + j * s, row = Math.floor(py), fy = py - row;
@@ -1925,7 +1977,7 @@ class Patch {
             }
         }
         const power = sq - sum * sum / points;
-        return power < 9 * points ? -1 : dot / Math.sqrt(power);
+        return power < 9 * points ? invalid : dot / Math.sqrt(power);
     }
     // A strong match on one half of the patch can otherwise hide an occluder
     // over the other half. Allow a single tile to change (e.g. a blink).
@@ -2108,7 +2160,14 @@ class Patch {
             return { x: this.last.x / width, y: this.last.y / height, span: 0.115, yaw: 0 };
         }
         const prev = this.last;
-        let match = { ...prev, score: this.score(gray, prev.x, prev.y, prev.scale) };
+        let match = { ...prev, score: this.score(gray, prev.x, prev.y, prev.scale, -2) };
+        // A contrast-reversed periodic pattern can score almost perfectly one
+        // half-period away. Ignore exact inversion at the last known location.
+        if (match.score < -.9999 && match.score > -2) {
+            this.pending = undefined;
+            this.lost++;
+            return null;
+        }
         if (match.score < 0.99999) {
             const rough = this.search(gray, prev, 8, 1, prev.scale);
             match = this.refine(gray, rough);
@@ -2595,11 +2654,11 @@ function defineThreeDAnything() {
                 this.stopCamera();
                 this.status.textContent = error.message + ' ' + help;
             };
-            this.starting = (0, browser_js_1.startBrowser)(sample => {
+            this.starting = (0, browser_js_1.startBrowser)((sample, time) => {
                 if (session.signal.aborted)
                     return;
                 // Keep depth fixed, as changes to patch scale can also indicate head rotation.
-                this.motion.push(sample && { ...sample, span: .115 }, performance.now());
+                this.motion.push(sample && { ...sample, span: .115 }, time);
                 if (this.motion.ready && this.status.textContent !== 'Camera on · local motion') {
                     this.status.textContent = 'Camera on · local motion';
                 }
@@ -2647,9 +2706,17 @@ const worker_data_js_1 = require("./worker-data.js");
 const aspect = 9 / 16;
 const distance = (a, b) => Math.hypot(a.x - b.x, (a.y - b.y) * aspect);
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-// Low-rate face detections seed and validate a high-rate image tracker.
-// A face box is never mapped directly onto a displayed pose during follow.
 class FaceLock {
+    policy;
+    constructor(policy = 'sticky') {
+        this.policy = policy;
+    }
+    acquired = false;
+    invalidate() {
+        this.patch = this.anchor = this.anchorFrame = this.pending = undefined;
+        this.ambiguous = this.tied = false;
+    }
+    get requiresSelection() { return this.policy === 'locked' && this.acquired && !this.patch; }
     patch;
     box;
     pending;
@@ -2681,6 +2748,7 @@ class FaceLock {
     // Let a viewer choose a region when the camera sees several faces.
     // This overrides geometry only, without recognizing anyone.
     choose(x, y, time) {
+        this.acquired = false;
         this.choice = { x, y, at: time };
         this.tied = false;
         this.period = 1000 / 30;
@@ -2698,7 +2766,7 @@ class FaceLock {
         return this.pending ? 30 : 78;
     }
     observe(boxes, time, frame) {
-        if (time <= this.lastChecked)
+        if (this.requiresSelection || !Number.isFinite(time) || time <= this.lastChecked)
             return;
         if (this.choice && time < this.choice.at)
             return;
@@ -2758,13 +2826,14 @@ class FaceLock {
             return;
         }
         const near = prev && distance(prev, best) < Math.max(.026, prev.size * .24);
-        if (this.patch && near && this.misses < 2) {
+        if (this.patch && near && this.misses === 0) {
             this.lastDetection = time;
             this.pending = undefined;
             return;
         }
-        // A competing box must not reseed a healthy patch mid-crossing.
-        if (this.patch && !near && time - this.severalAt < 1900) {
+        // Detector boxes validate an existing match but do not prove continuity.
+        // Wait for template expiry before collecting fresh confirmation frames.
+        if (this.patch || this.requiresSelection || time <= this.lastGood) {
             this.pending = undefined;
             return;
         }
@@ -2841,6 +2910,7 @@ class FaceLock {
         if (!this.misses && gap > 0 && gap <= 200 && !anchor)
             this.period += .2 * (gap - this.period);
         this.misses = 0;
+        this.acquired = true;
         this.box = box;
         this.lastGood = time;
         return { x: box.x, y: box.y, span: clamp(box.size * .39, .04, .32), yaw: 0 };
@@ -2863,7 +2933,7 @@ class DetectionBudget {
     }
 }
 exports.DetectionBudget = DetectionBudget;
-function cameraReader(emit, notify, onFailure) {
+function cameraReader(emit, notify, onFailure, policy = 'sticky') {
     const small = document.createElement('canvas');
     small.width = 160;
     small.height = 90;
@@ -2892,7 +2962,7 @@ function cameraReader(emit, notify, onFailure) {
     }
     let worker = spawn(), lastRestart = -Infinity;
     let stopped = false, busy = false, started = -Infinity;
-    const lock = new FaceLock(), budget = new DetectionBudget();
+    const lock = new FaceLock(policy), budget = new DetectionBudget();
     const snapshot = new Uint8Array(160 * 90);
     let staleSince = NaN;
     const raw = new Uint8Array(160 * 90), gray = new Uint8Array(160 * 90);
@@ -2962,6 +3032,7 @@ function cameraReader(emit, notify, onFailure) {
     notify('Face the camera for a moment. Tracking starts automatically.');
     return {
         close,
+        invalidate() { lock.invalidate(); },
         get quality() { return lock.quality; },
         get hint() { return lock.hint; },
         choose(x, y) {
@@ -2969,7 +3040,7 @@ function cameraReader(emit, notify, onFailure) {
             if (!busy)
                 started = -Infinity;
         },
-        tick(video) {
+        tick(video, frameTime = performance.now()) {
             if (stopped)
                 return;
             const now = performance.now();
@@ -2979,17 +3050,21 @@ function cameraReader(emit, notify, onFailure) {
                 recover(now);
             if (stopped)
                 return;
+            if (lock.requiresSelection) {
+                emit(null);
+                return;
+            }
             coarse.drawImage(video, 0, 0, 160, 90);
             const data = coarse.getImageData(0, 0, 160, 90).data;
             for (let i = 0; i < gray.length; i++)
                 raw[i] = (data[4 * i] + 2 * data[4 * i + 1] + data[4 * i + 2]) / 4;
             (0, denoise_js_1.liftShadows)((0, denoise_js_1.denoise)(raw, 160, 90, gray));
-            const sample = lock.read(gray, now);
+            const sample = lock.read(gray, frameTime);
             // Switch to the acquisition cadence as soon as the patch is lost,
             // even if the next periodic validation is still hundreds of ms away.
-            if (!busy && now - started >= budget.interval(lock.detectionInterval)) {
+            if (!busy && frameTime - started >= budget.interval(lock.detectionInterval)) {
                 busy = true;
-                started = now;
+                started = frameTime;
                 snapshot.set(gray);
                 const ratio = video.videoHeight / video.videoWidth || 9 / 16;
                 const w = Math.min(256, Math.round(256 / ratio)), h = Math.min(256, Math.round(256 * ratio));
@@ -2999,7 +3074,7 @@ function cameraReader(emit, notify, onFailure) {
                     fine.height = h;
                 full.drawImage(video, 0, 0, w, h);
                 const pixels = full.getImageData(0, 0, w, h).data;
-                worker.postMessage({ pixels, time: now, w, h }, [pixels.buffer]);
+                worker.postMessage({ pixels, time: frameTime, w, h }, [pixels.buffer]);
             }
             emit(sample);
         }
@@ -3125,13 +3200,14 @@ else {
     provider.value = 'auto';
 }
 function sourceInfo() {
-    const local = ['local', 'auto', 'face'].includes(provider.value);
+    const local = ['local', 'auto', 'face', 'locked'].includes(provider.value);
     el('zoomLabel').hidden = !local;
     el('previewLabel').hidden = provider.value === 'mac';
     hint.textContent = provider.value === 'local' ? 'Manual target · Center your face in the guide, then hold still.' :
-        local ? offlineMessage :
-            provider.value === 'web' ? 'MediaPipe downloads a model from Google and jsDelivr. Camera frames stay here.' :
-                'Apple Vision · Frames stay on this Mac. Look toward the camera to calibrate.';
+        provider.value === 'locked' ? 'Player lock · After losing the target, click your face or press R to start again.' :
+            local ? offlineMessage :
+                provider.value === 'web' ? 'MediaPipe downloads a model from Google and jsDelivr. Camera frames stay here.' :
+                    'Apple Vision · Frames stay on this Mac. Look toward the camera to calibrate.';
 }
 sourceInfo();
 provider.onchange = sourceInfo;
@@ -3441,7 +3517,8 @@ button.onclick = async () => {
     session = new AbortController();
     const { signal } = session, mac = provider.value === 'mac';
     ui.automatic = provider.value === 'auto';
-    ui.faceLock = ui.automatic || provider.value === 'face';
+    ui.targetPolicy = provider.value === 'locked' ? 'locked' : 'sticky';
+    ui.faceLock = ui.automatic || provider.value === 'face' || ui.targetPolicy === 'locked';
     ui.onFallback = () => {
         if (signal.aborted)
             return;
@@ -3465,7 +3542,7 @@ button.onclick = async () => {
     el('startLabel').textContent = 'Stop camera';
     hint.textContent = 'Allow camera access, then hold still facing the screen.';
     let received = false;
-    function push(s) {
+    function push(s, frameTime) {
         if (signal.aborted)
             return;
         received = true;
@@ -3484,7 +3561,8 @@ button.onclick = async () => {
                 searchingSince = time;
             else if (!showingHelp && time - searchingSince > 3200) {
                 showingHelp = true;
-                hint.textContent = 'Face the light and look straight ahead. Still searching? Stop camera, choose Manual target in Settings and restart.';
+                hint.textContent = ui.targetPolicy === 'locked' ? 'Player lock · Click your face in the preview or press R to search again.' :
+                    'Face the light and look straight ahead. Still searching? Stop camera, choose Manual target in Settings and restart.';
             }
         }
         if (s) {
@@ -3498,7 +3576,7 @@ button.onclick = async () => {
         }
         else if (time - lastFace > 140)
             guide.classList.remove('locked');
-        motion.push(s && ui.local && !ui.faceLock && !depth.checked ? { ...s, span: .115 } : s, time);
+        motion.push(s && ui.local && !ui.faceLock && !depth.checked ? { ...s, span: .115 } : s, frameTime ?? time);
         if (motion.ready && !ready) {
             ready = true;
             hint.textContent = ui.faceLock ? 'Move left or right to explore. Click a face in the preview to select it.' :
@@ -3559,7 +3637,9 @@ function frame(time) {
         draw.orient(rotation.x, rotation.y, rotation.scale);
     draw(index, pose, time);
     if (session && everDetected) {
-        if (tracking.status === 'ambiguous')
+        if (ui.targetPolicy === 'locked' && tracking.status === 'lost')
+            tag('Click your face or press R', 'wait');
+        else if (tracking.status === 'ambiguous')
             tag('Multiple faces · click to select', 'wait');
         else if (time - lastFace > 700)
             tag('Looking for viewer', 'wait');
@@ -3579,7 +3659,7 @@ function frame(time) {
             (session ? '\n' + samples + ' samples/s · ' + (coverage ?? 0) + '% valid\nLongest gap ' + gap + ' ms' : '') +
             (total ? '\nSession ' + total.seconds + 's · ' + total.validPercent + '% valid\nGaps >200ms ' + total.gaps + ' · max ' + total.longestMs + 'ms' : '') +
             '\nXYZ cm  ' + [pose.x, pose.y, pose.z].map(v => (v * 100).toFixed(1)).join('  ') +
-            (session ? '\n' + (ui.faceLock ? 'Face lock' : ui.local ? 'Manual target' : provider.value === 'mac' ? 'Apple Vision' : 'MediaPipe') +
+            (session ? '\n' + (ui.targetPolicy === 'locked' ? 'Player lock' : ui.faceLock ? 'Face lock' : ui.local ? 'Manual target' : provider.value === 'mac' ? 'Apple Vision' : 'MediaPipe') +
                 (tracking.confidence === null ? '' : ' · match ' + Math.round(100 * tracking.confidence) + '%') +
                 (motion.estimatedDistance ? ' · ~' + Math.round(motion.estimatedDistance * 100) + ' cm neutral' : '') : '') +
             (processing === null ? '' : '\nFrame processing p95 ' + processing.toFixed(1) + ' ms') +

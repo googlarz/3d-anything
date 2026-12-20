@@ -75,7 +75,10 @@ export class Patch {
     const age=this.lost-this.lastSweep;
     const returned=this.quietFrame && changed>i*.035;
     this.quietFrame=changed<=i*.035;
-    if(age>=3 || (age>=1 && this.lost>=2 && returned && !this.pending)){
+    // Skip repeated full-image sweeps on unchanged occluders. A returning
+    // target still triggers the immediate search below.
+    const interval=this.quietFrame&&this.lastSweep>=0?12:3;
+    if(age>=interval || (age>=1 && this.lost>=2 && returned && !this.pending)){
       this.lastSweep=this.lost;
       return true;
     }
@@ -151,9 +154,9 @@ export class Patch {
     return { x: bx, y: by, scale, score: best };
   }
 
-  private score(gray: Uint8Array, x: number, y: number, s: number) {
+  private score(gray: Uint8Array, x: number, y: number, s: number, invalid=-1) {
     if (s < minScale - 1e-9 || s > maxScale + 1e-9 || x < 16*s || y < 12*s ||
-        x + 16*s >= width - 1 || y + 12*s >= height - 1) return -1;
+        x + 16*s >= width - 1 || y + 12*s >= height - 1) return invalid;
     let sum = 0, sq = 0, dot = 0, k = 0;
     for (let j = -12; j <= 12; j += 2) {
       const py = y + j*s, row = Math.floor(py), fy = py - row;
@@ -169,7 +172,7 @@ export class Patch {
       }
     }
     const power = sq - sum * sum / points;
-    return power < 9 * points ? -1 : dot / Math.sqrt(power);
+    return power < 9 * points ? invalid : dot / Math.sqrt(power);
   }
 
   // A strong match on one half of the patch can otherwise hide an occluder
@@ -322,7 +325,14 @@ export class Patch {
       return { x: this.last.x / width, y: this.last.y / height, span: 0.115, yaw: 0 };
     }
     const prev = this.last;
-    let match = { ...prev, score: this.score(gray, prev.x, prev.y, prev.scale) };
+    let match = { ...prev, score: this.score(gray, prev.x, prev.y, prev.scale, -2) };
+    // A contrast-reversed periodic pattern can score almost perfectly one
+    // half-period away. Ignore exact inversion at the last known location.
+    if(match.score<-.9999&&match.score>-2){
+      this.pending=undefined;
+      this.lost++;
+      return null;
+    }
     if (match.score < 0.99999) {
       const rough = this.search(gray, prev, 8, 1, prev.scale);
       match = this.refine(gray, rough);

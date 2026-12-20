@@ -10,7 +10,15 @@ const clamp=(v:number,lo:number,hi:number)=>Math.max(lo,Math.min(hi,v));
 
 // Low-rate face detections seed and validate a high-rate image tracker.
 // A face box is never mapped directly onto a displayed pose during follow.
+export type TargetPolicy='sticky'|'locked';
 export class FaceLock {
+  constructor(private readonly policy:TargetPolicy='sticky'){}
+  private acquired=false;
+  invalidate(){
+    this.patch=this.anchor=this.anchorFrame=this.pending=undefined;
+    this.ambiguous=this.tied=false;
+  }
+  get requiresSelection(){return this.policy==='locked'&&this.acquired&&!this.patch}
   private patch?:Patch;
   private box?:Box;
   private pending?:Box;
@@ -41,6 +49,7 @@ export class FaceLock {
   // Let a viewer choose a region when the camera sees several faces.
   // This overrides geometry only, without recognizing anyone.
   choose(x:number,y:number,time:number){
+    this.acquired=false;
     this.choice={x,y,at:time};
     this.tied=false;
     this.period=1000/30;
@@ -60,7 +69,7 @@ export class FaceLock {
   }
 
   observe(boxes:Box[],time:number,frame?:Uint8Array){
-    if(time<=this.lastChecked)return;
+    if(this.requiresSelection||!Number.isFinite(time)||time<=this.lastChecked)return;
     if(this.choice && time<this.choice.at)return;
     this.lastChecked=time;
     this.tied=false;
@@ -103,13 +112,14 @@ export class FaceLock {
     this.tied=!!best&&runnerUp-cost<.032;
     if(!best || this.tied){this.pending=undefined;return}
     const near=prev && distance(prev,best)<Math.max(.026,prev.size*.24);
-    if(this.patch && near && this.misses<2){
+    if(this.patch && near && this.misses===0){
       this.lastDetection=time;
       this.pending=undefined;
       return;
     }
-    // A competing box must not reseed a healthy patch mid-crossing.
-    if(this.patch&&!near&&time-this.severalAt<1900){
+    // Detector boxes validate an existing match but do not prove continuity.
+    // Wait for template expiry before collecting fresh confirmation frames.
+    if(this.patch||this.requiresSelection||time<=this.lastGood){
       this.pending=undefined;
       return;
     }
@@ -181,6 +191,7 @@ export class FaceLock {
     }
     if(!this.misses&&gap>0&&gap<=200&&!anchor)this.period+=.2*(gap-this.period);
     this.misses=0;
+    this.acquired=true;
     this.box=box;
     this.lastGood=time;
 
@@ -203,7 +214,7 @@ export class DetectionBudget {
 }
 
 interface Response {faces:Box[]; time:number}
-export function cameraReader(emit:(value:Sample|null)=>void,notify:(message:string)=>void,onFailure:(error:Error)=>void){
+export function cameraReader(emit:(value:Sample|null)=>void,notify:(message:string)=>void,onFailure:(error:Error)=>void,policy:TargetPolicy='sticky'){
   const small=document.createElement('canvas');
   small.width=160;small.height=90;
   const fine=document.createElement('canvas');
@@ -220,7 +231,7 @@ export function cameraReader(emit:(value:Sample|null)=>void,notify:(message:stri
   }
   let worker=spawn(),lastRestart=-Infinity;
   let stopped=false, busy=false,started=-Infinity;
-  const lock=new FaceLock(),budget=new DetectionBudget();
+  const lock=new FaceLock(policy),budget=new DetectionBudget();
   const snapshot=new Uint8Array(160*90);
   let staleSince=NaN;
   const raw=new Uint8Array(160*90),gray=new Uint8Array(160*90);
@@ -273,29 +284,31 @@ export function cameraReader(emit:(value:Sample|null)=>void,notify:(message:stri
   notify('Face the camera for a moment. Tracking starts automatically.');
   return {
     close,
+    invalidate(){lock.invalidate()},
     get quality(){return lock.quality},
     get hint(){return lock.hint},
     choose(x:number,y:number){
       lock.choose(x,y,performance.now());
       if(!busy)started=-Infinity;
     },
-    tick(video:HTMLVideoElement){
+    tick(video:HTMLVideoElement,frameTime=performance.now()){
       if(stopped)return;
       const now=performance.now();
       // Only a pending job or repeated late replies indicate detector trouble.
       // The video source has its own watchdog in startBrowser.
       if((busy && now-started>1200)||now-staleSince>3500)recover(now);
       if(stopped)return;
+      if(lock.requiresSelection){emit(null);return}
       coarse.drawImage(video,0,0,160,90);
       const data=coarse.getImageData(0,0,160,90).data;
       for(let i=0;i<gray.length;i++)raw[i]=(data[4*i]+2*data[4*i+1]+data[4*i+2])/4;
       liftShadows(denoise(raw,160,90,gray));
-      const sample=lock.read(gray,now);
+      const sample=lock.read(gray,frameTime);
       // Switch to the acquisition cadence as soon as the patch is lost,
       // even if the next periodic validation is still hundreds of ms away.
-      if(!busy && now-started>=budget.interval(lock.detectionInterval)){
+      if(!busy && frameTime-started>=budget.interval(lock.detectionInterval)){
         busy=true;
-        started=now;
+        started=frameTime;
         snapshot.set(gray);
         const ratio=video.videoHeight/video.videoWidth||9/16;
         const w=Math.min(256,Math.round(256/ratio)),h=Math.min(256,Math.round(256*ratio));
@@ -303,7 +316,7 @@ export function cameraReader(emit:(value:Sample|null)=>void,notify:(message:stri
         if(fine.height!==h)fine.height=h;
         full.drawImage(video,0,0,w,h);
         const pixels=full.getImageData(0,0,w,h).data;
-        worker.postMessage({pixels,time:now,w,h},[pixels.buffer]);
+        worker.postMessage({pixels,time:frameTime,w,h},[pixels.buffer]);
       }
       emit(sample);
     }

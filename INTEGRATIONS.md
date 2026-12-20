@@ -116,3 +116,19 @@ retryButton.onclick = () => controller.reacquire();
 ### Check a real camera locally
 
 Open the offline HTML, start the camera and press M. After calibration, compare 60 seconds of stationary viewing and slow turns in daylight and dim light. Cover the camera briefly, then for one second. Check return to the same target, recovery after a second person crosses and the effect of rotating the device. Record the camera mode, display frame p95, frame processing p95, valid sample percentage and longest gap separately. These counters do not measure motion-to-display latency. A high sample percentage alone cannot verify that the right person was tracked. No video export is required.
+
+## Keeping a player and handling timing
+
+The local face tracker defaults to `sticky`. Two new boxes at the same coordinates cannot overwrite an active template. After template expiry the tracker can acquire another viewer. Use the stricter mode for single-player games:
+
+```js
+const view = spatialize({camera, width: .52, height: .30,
+  tracking: 'face', targetPolicy: 'locked'});
+retryButton.onclick = () => view.reacquire();
+```
+
+For shared DOM, React, depth and Fiber use `createController(surface, onError, 'locked')`. After the first successful match, locked mode requires explicit reacquisition if the original template expires or the video changes aspect. It disables automatic fallback to manual texture tracking. The standalone Player lock option also lets you click a new target or press R. This tracks visual continuity only. Similar images can match, and the score does not establish identity.
+
+The SDK stops its camera when the document becomes hidden. Start it again explicitly. Calls during startup share the same outcome. For browser capture the second sample callback argument is capture time in milliseconds when available, otherwise callback arrival time. Use the performance.now() time domain for rendering. Duplicate, reversed and over-220 ms old source frames are skipped.
+
+Depth views use WebGL2 for images of at least 65,536 pixels when available. Choose `renderer: 'cpu'` to avoid an extra graphics context. Read view.renderer to check the active path. Identical offsets skip rendering. Use a dedicated output canvas.

@@ -271,3 +271,44 @@ test('processing p95 is bounded to the last 120 frames and reset per session',()
   state.begin('off');
   assert.equal(state.processingP95Ms,null);
 });
+
+test('a nested stop supersedes notifications from the old state',()=>{
+  const state=new TrackingController(),seen=[];
+  state.begin('face');
+  state.onTrackingChange(s=>{if(s.status==='tracking')state.begin('off')});
+  state.onTrackingChange(s=>seen.push(s.status));
+  state.frame(true,42);
+  assert.deepEqual(seen,['searching','idle']);
+});
+
+test('locked mode never silently switches to manual texture tracking',async t=>{
+  const {start,ui,replace}=fixture(t);
+  replace('Worker',class{constructor(){throw Error('blocked')}});
+  Object.assign(ui,{targetPolicy:'locked',faceLock:true,automatic:true});
+  const stream=camera();
+  await assert.rejects(start(stream).pending,/blocked/);
+  assert.equal(stream.track.stops,1);
+});
+
+test('old and out-of-order video frames are dropped before tracking',async t=>{
+  const {start,ui,frames,replace,samples}=fixture(t);
+  let now=100;
+  replace('performance',{now:()=>now});
+  const state=ui.tracking=new TrackingController();
+  const assets={moduleUrl:'data:text/javascript,'+encodeURIComponent(`
+    export const FilesetResolver={forVisionTasks:()=>({})};
+    export const FaceLandmarker={createFromOptions:()=>({
+      close(){},detectForVideo:()=>({faceLandmarks:[]})
+    })};
+  `),wasmRoot:'',modelUrl:''};
+  const s=start(camera(),undefined,assets);
+  await s.pending;
+  now=500;
+  for(const captureTime of [50,490,470,490,495]){
+    const [id,fn]=frames.entries().next().value;
+    frames.delete(id);fn(now,{captureTime});
+  }
+  assert.equal(samples.length,2);
+  assert.equal(state.status,'searching');
+  s.abort();
+});

@@ -255,10 +255,10 @@ export function defineThreeDAnything(): void {
         this.stopCamera();
         this.status.textContent = error.message + ' ' + help;
       };
-      this.starting = startBrowser(sample => {
+      this.starting = startBrowser((sample,time) => {
         if (session.signal.aborted) return;
         // Keep depth fixed, as changes to patch scale can also indicate head rotation.
-        this.motion.push(sample && { ...sample, span: .115 }, performance.now());
+        this.motion.push(sample && { ...sample, span: .115 }, time);
         if (this.motion.ready && this.status.textContent !== 'Camera on · local motion') {
           this.status.textContent = 'Camera on · local motion';
         }

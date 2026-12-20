@@ -96,8 +96,9 @@ export class Motion {
         // a second of continuous movement, use the median instead of getting
         // stuck restarting the calibration window on every movement.
         if(nowMs-this.seen>275)this.initial=[];
-        this.initial.push({x,y,span,at:nowMs});
-        if(this.initial.length>180)this.initial.shift();
+        // Keep enough elapsed time even for high-rate external trackers.
+        const tail=this.initial[this.initial.length-1];
+        if(!tail||nowMs-tail.at>=8)this.initial.push({x,y,span,at:nowMs});
       }
       const first = this.candidates[0];
       if (!first || nowMs - this.seen > 250 ||
@@ -189,7 +190,9 @@ export class Motion {
     // Bridge the interval between samples. Stop predicting on stale input.
     const age=clamp(nowMs-this.seen,0,120);
     const extra=clamp(this.period-42,0,14);
-    const lead=Math.min(38+extra,age+9)*clamp((120-age)/(72-extra),0,1);
+    // Compensate for display smoothing only on regular, moving tracks.
+    const boost=clamp((41-this.period)/8,0,1)*8;
+    const lead=Math.min(38+extra,age+9+boost*clamp((38-age)/12,0,1))*clamp((120-age)/(72-extra),0,1);
     const factor=Math.min(1,Math.hypot(this.speed.x,this.speed.y)/.00005);
     p.x+=clamp(this.speed.x*lead*factor,-.0285,.0285);
     p.y+=clamp(this.speed.y*lead*factor,-.0285,.0285);
@@ -215,7 +218,16 @@ export class DisplayMotion {
   private position={...home};
   private velocity={x:0,y:0,z:0};
   private last=-Infinity;
+  reset(){
+    this.position={...home};
+    this.velocity={x:0,y:0,z:0};
+    this.last=-Infinity;
+  }
   step(goal:Eye,time:number,smooth=1):Eye{
+    if(!Number.isFinite(time)||time<=this.last||!Number.isFinite(smooth)||smooth<=0||
+       !Number.isFinite(goal.x)||!Number.isFinite(goal.y)||!Number.isFinite(goal.z)||goal.z<=0)
+      return {...this.position};
+    smooth=clamp(smooth,.1,10);
     const dt=clamp(time-this.last,0,40)/1000;
     this.last=time;
     for(const axis of ['x','y','z'] as const){
@@ -226,6 +238,8 @@ export class DisplayMotion {
       this.position[axis]=goal[axis]+(offset+c*dt)*decay;
       this.velocity[axis]=(this.velocity[axis]-rate*c*dt)*decay;
     }
+    if(!Number.isFinite(this.position.x+this.position.y+this.position.z+
+        this.velocity.x+this.velocity.y+this.velocity.z))this.reset();
     return {...this.position};
   }
 }

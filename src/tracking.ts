@@ -49,11 +49,16 @@ export class TrackingController {
     deliver(fn,this.snapshot());
     return ()=>{this.listeners.delete(fn)};
   };
+  private revision=0;
   private transition(next:TrackingStatus,force=false){
     if(!force&&this.phase===next)return;
     this.phase=next;
     const state=this.snapshot();
-    for(const fn of this.listeners)deliver(fn,{...state});
+    const revision=++this.revision;
+    for(const fn of [...this.listeners]){
+      if(this.revision!==revision)break;
+      if(this.listeners.has(fn))deliver(fn,{...state});
+    }
   }
   begin(mode:TrackingMode,reset?:()=>void){
     this.times=[];

@@ -17,6 +17,7 @@ export interface SpatialOptions {
   height:number;
   assets?:BrowserAssets;
   calibration?:Calibration|false;
+  targetPolicy?:'sticky'|'locked';
   tracking?:'auto'|'face'|'manual'|'mediapipe';
   /** Enable approximate distance from face size for offline tracking. */
   trackDepth?:boolean;
@@ -38,7 +39,8 @@ export function spatialize(options:SpatialOptions){
   const inverse=Float32Array.from(camera.projectionMatrixInverse.elements);
   let stream:AbortController|undefined,disposed=false;
   function check(){if(disposed)throw Error('Controller disposed')}
-  function stop(){
+  let starting:Promise<void>|undefined;
+  function stop(){starting=undefined;
     stream?.abort();
     stream=undefined;
     display=new DisplayMotion();
@@ -57,26 +59,38 @@ export function spatialize(options:SpatialOptions){
     get estimatedDistance(){return motion.estimatedDistance},
     async start(){
       check();
-      if(stream)return;
+      if(starting)return starting;
+      if(document.hidden)throw Error('Start the camera in a visible tab');
       const session=stream=new AbortController();
-      try{
-        const video=document.createElement('video');
-        const mode=options.tracking??(options.assets?'mediapipe':'auto');
-        let manual=mode==='manual';
-        const setup=()=>new Motion(options.frameAspect??(video.videoHeight/video.videoWidth||9/16),true,
-          manual||options.calibration===false?undefined:{fixedDepth:mode!=='mediapipe'&&!options.trackDepth,...options.calibration});
-        motion=setup();
-        await startBrowser(sample=>{
-          const fixedDepth=(manual||options.calibration===false)&&mode!=='mediapipe'&&!options.trackDepth;
-          motion.push(sample && fixedDepth?{...sample,span:.115}:sample,performance.now());
-        },err=>{
-          if(stream===session){stop();options.onError?.(err)}
-        },session.signal,options.assets,{
-          video,tracking,onAspect:()=>{motion=setup()},local:mode!=='mediapipe',faceLock:mode==='face'||mode==='auto',automatic:mode==='auto',
-          onFallback:()=>{manual=true;motion=setup()},
-          notify:message=>options.onStatus?.(message)
-        });
-      }catch(e){if(stream===session)stop();throw e}
+      let resolve!:()=>void,reject!:(error:unknown)=>void;
+      const pending=starting=new Promise<void>((ok,fail)=>{resolve=ok;reject=fail});
+      async function open(){
+        try{
+          document.addEventListener?.('visibilitychange',()=>{
+            if(document.hidden&&stream===session)stop();
+          },{signal:session.signal});
+          const video=document.createElement('video');
+          const mode=options.tracking??(options.assets?'mediapipe':'auto');
+          if(options.targetPolicy==='locked'&&mode!=='face'&&mode!=='auto')
+            throw Error('Locked targets require local face tracking');
+          let manual=mode==='manual';
+          const setup=()=>new Motion(options.frameAspect??(video.videoHeight/video.videoWidth||9/16),true,
+            manual||options.calibration===false?undefined:{fixedDepth:mode!=='mediapipe'&&!options.trackDepth,...options.calibration});
+          motion=setup();
+          await startBrowser((sample,time)=>{
+            const fixedDepth=(manual||options.calibration===false)&&mode!=='mediapipe'&&!options.trackDepth;
+            motion.push(sample && fixedDepth?{...sample,span:.115}:sample,time);
+          },err=>{
+            if(stream===session){stop();options.onError?.(err)}
+          },session.signal,options.assets,{
+            video,tracking,targetPolicy:options.targetPolicy,onAspect:()=>{motion=setup()},local:mode!=='mediapipe',faceLock:mode==='face'||mode==='auto',automatic:mode==='auto',
+            onFallback:()=>{manual=true;motion=setup()},
+            notify:message=>options.onStatus?.(message)
+          });
+        }catch(e){if(stream===session)stop();throw e}
+      }
+      open().then(resolve,reject);
+      return pending;
     },
     push(sample:Sample|null,now=performance.now()){check();motion.push(sample,now)},
     update(now=performance.now()){

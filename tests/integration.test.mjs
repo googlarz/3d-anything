@@ -99,3 +99,22 @@ test('Three.js camera starts offline, smooths between video ticks and releases t
     assert.equal(video.srcObject,null);
   }finally{view.dispose()}
 });
+
+test('concurrent camera starts share the permission outcome and can retry',async t=>{
+  const old=Object.getOwnPropertyDescriptor(globalThis,'navigator');
+  const pending=Promise.withResolvers();
+  let requests=0;
+  Object.defineProperty(globalThis,'navigator',{configurable:true,value:{mediaDevices:{
+    getUserMedia(){requests++;return pending.promise}
+  }}});
+  globalThis.document={createElement:()=>({})};
+  t.after(()=>{delete globalThis.document;delete globalThis.navigator;if(old)Object.defineProperty(globalThis,'navigator',old)});
+  const view=spatialize({camera:cameraFixture(),width:.52,height:.30});
+  const both=Promise.allSettled([view.start(),view.start()]);
+  assert.equal(requests,1);
+  pending.reject(Error('denied'));
+  assert.deepEqual((await both).map(r=>r.status),['rejected','rejected']);
+  await assert.rejects(view.start(),/denied/);
+  assert.equal(requests,2);
+  view.dispose();
+});

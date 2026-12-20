@@ -39,7 +39,7 @@ function showError(message:string){
 }
 error.onclick=()=>error.hidden=true;
 const tracking=new TrackingController();
-const ui:{tracking:TrackingController;onAspect:(ratio:number)=>void;video:HTMLVideoElement;local:boolean;faceLock:boolean;automatic?:boolean;onFallback?:()=>void;notify:(msg:string)=>void;reset?:()=>void;choose?:(x:number,y:number)=>void}={
+const ui:{targetPolicy?:'locked'|'sticky';tracking:TrackingController;onAspect:(ratio:number)=>void;video:HTMLVideoElement;local:boolean;faceLock:boolean;automatic?:boolean;onFallback?:()=>void;notify:(msg:string)=>void;reset?:()=>void;choose?:(x:number,y:number)=>void}={
   tracking,
   onAspect:ratio=>{
     preview.style.aspectRatio=String(1/ratio);
@@ -67,10 +67,11 @@ if(bridge){
   provider.value='auto';
 }
 function sourceInfo(){
-  const local=['local','auto','face'].includes(provider.value);
+  const local=['local','auto','face','locked'].includes(provider.value);
   el('zoomLabel').hidden=!local;
   el('previewLabel').hidden=provider.value==='mac';
   hint.textContent=provider.value==='local'?'Manual target · Center your face in the guide, then hold still.':
+    provider.value==='locked'?'Player lock · After losing the target, click your face or press R to start again.':
     local?offlineMessage:
     provider.value==='web'?'MediaPipe downloads a model from Google and jsDelivr. Camera frames stay here.':
     'Apple Vision · Frames stay on this Mac. Look toward the camera to calibrate.';
@@ -310,7 +311,8 @@ button.onclick=async()=>{
   session=new AbortController();
   const {signal}=session,mac=provider.value==='mac';
   ui.automatic=provider.value==='auto';
-  ui.faceLock=ui.automatic||provider.value==='face';
+  ui.targetPolicy=provider.value==='locked'?'locked':'sticky';
+  ui.faceLock=ui.automatic||provider.value==='face'||ui.targetPolicy==='locked';
   ui.onFallback=()=>{
     if(signal.aborted)return;
     motion=cameraMotion();resetGuide();continuity=new Continuity();
@@ -328,7 +330,7 @@ button.onclick=async()=>{
   el('startLabel').textContent='Stop camera';
   hint.textContent='Allow camera access, then hold still facing the screen.';
   let received=false;
-  function push(s:Sample|null){
+  function push(s:Sample|null,frameTime?:number){
     if(signal.aborted)return;
     received=true;
     const time=performance.now();
@@ -344,7 +346,8 @@ button.onclick=async()=>{
       }else if(!Number.isFinite(searchingSince))searchingSince=time;
       else if(!showingHelp && time-searchingSince>3200){
         showingHelp=true;
-        hint.textContent='Face the light and look straight ahead. Still searching? Stop camera, choose Manual target in Settings and restart.';
+        hint.textContent=ui.targetPolicy==='locked'?'Player lock · Click your face in the preview or press R to search again.':
+            'Face the light and look straight ahead. Still searching? Stop camera, choose Manual target in Settings and restart.';
       }
     }
     if(s){
@@ -356,7 +359,7 @@ button.onclick=async()=>{
         guide.classList.add('locked');
       }
     }else if(time-lastFace>140)guide.classList.remove('locked');
-    motion.push(s&&ui.local&&!ui.faceLock&&!depth.checked?{...s,span:.115}:s,time);
+    motion.push(s&&ui.local&&!ui.faceLock&&!depth.checked?{...s,span:.115}:s,frameTime??time);
     if(motion.ready&&!ready){
       ready=true;
       hint.textContent=ui.faceLock?'Move left or right to explore. Click a face in the preview to select it.':
@@ -400,7 +403,8 @@ function frame(time:number){
   if(index===5)draw.orient(rotation.x,rotation.y,rotation.scale);
   draw(index,pose,time);
   if(session&&everDetected){
-    if(tracking.status==='ambiguous')tag('Multiple faces · click to select','wait');
+    if(ui.targetPolicy==='locked'&&tracking.status==='lost')tag('Click your face or press R','wait');
+    else if(tracking.status==='ambiguous')tag('Multiple faces · click to select','wait');
     else if(time-lastFace>700)tag('Looking for viewer','wait');
     else if(time-lastFace>180)tag('Holding position','wait');
     else if(!ready)tag('Calibrating','wait');
@@ -415,7 +419,7 @@ function frame(time:number){
       (session?'\n'+samples+' samples/s · '+(coverage??0)+'% valid\nLongest gap '+gap+' ms':'')+
       (total?'\nSession '+total.seconds+'s · '+total.validPercent+'% valid\nGaps >200ms '+total.gaps+' · max '+total.longestMs+'ms':'')+
       '\nXYZ cm  '+[pose.x,pose.y,pose.z].map(v=>(v*100).toFixed(1)).join('  ')+
-      (session?'\n'+(ui.faceLock?'Face lock':ui.local?'Manual target':provider.value==='mac'?'Apple Vision':'MediaPipe')+
+      (session?'\n'+(ui.targetPolicy==='locked'?'Player lock':ui.faceLock?'Face lock':ui.local?'Manual target':provider.value==='mac'?'Apple Vision':'MediaPipe')+
         (tracking.confidence===null?'':' · match '+Math.round(100*tracking.confidence)+'%')+
         (motion.estimatedDistance?' · ~'+Math.round(motion.estimatedDistance*100)+' cm neutral':''):'')+
       (processing===null?'':'\nFrame processing p95 '+processing.toFixed(1)+' ms')+

@@ -8,7 +8,7 @@ const origin=()=>({x:0,y:0,z:.6});
 const bounded=(n:number)=>Math.max(-1,Math.min(1,n));
 
 /** Shared display clock. Camera access only follows an explicit start(). */
-export function createController(surface:HTMLElement, onError?:(error:Error)=>void){
+export function createController(surface:HTMLElement, onError?:(error:Error)=>void,targetPolicy:'sticky'|'locked'='sticky'){
   const listeners=new Set<(eye:View)=>void>();
   const display=new DisplayMotion();
   let eye=origin(), pointer=origin(),motion=new Motion(9/16,true);
@@ -32,7 +32,8 @@ export function createController(surface:HTMLElement, onError?:(error:Error)=>vo
     wake();
   }
   function center(){pointer=origin();wake()}
-  function stop(){session?.abort();session=undefined;motion.reset();center()}
+  let starting:Promise<void>|undefined;
+  function stop(){starting=undefined;session?.abort();session=undefined;motion.reset();center()}
   function hidden(){if(document.hidden)stop()}
   surface.addEventListener('pointermove',point);
   surface.addEventListener('pointerleave',center);
@@ -53,15 +54,23 @@ export function createController(surface:HTMLElement, onError?:(error:Error)=>vo
       return ()=>{listeners.delete(fn)};
     },
     async start(){
-      check();if(session)return;
+      check();
+      if(starting)return starting;
+      if(document.hidden)throw Error('Start the camera in a visible tab');
       const owner=session=new AbortController();
-      const video=document.createElement('video');
-      try{
-        await startBrowser(s=>motion.push(s&&{...s,span:.115},performance.now()),
-          error=>{if(session===owner){stop();onError?.(error)}},owner.signal,undefined,
-          {video,tracking,onAspect:ratio=>{motion=new Motion(ratio,true)},local:true,faceLock:true,automatic:true,onFallback:()=>motion.reset(),notify(){}});
-        if(session===owner)wake();
-      }catch(error){if(session===owner)stop();throw error}
+      let resolve!:()=>void,reject!:(error:unknown)=>void;
+      const pending=starting=new Promise<void>((ok,fail)=>{resolve=ok;reject=fail});
+      async function open(){
+        try{
+          const video=document.createElement('video');
+          await startBrowser((s,time)=>motion.push(s&&{...s,span:.115},time),
+            error=>{if(session===owner){stop();onError?.(error)}},owner.signal,undefined,
+            {video,tracking,targetPolicy,onAspect:ratio=>{motion=new Motion(ratio,true)},local:true,faceLock:true,automatic:true,onFallback:()=>motion.reset(),notify(){}});
+          if(session===owner)wake();
+        }catch(error){if(session===owner)stop();throw error}
+      }
+      open().then(resolve,reject);
+      return pending;
     },
     stop,
     recenter(){check();motion.reset();center()},

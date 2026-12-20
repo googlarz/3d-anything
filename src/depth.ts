@@ -1,3 +1,4 @@
+import {depthGPU} from './depth-gpu.js';
 import {createController,type Controller,type View} from './dom.js';
 
 type Source=HTMLImageElement|HTMLCanvasElement|ImageBitmap;
@@ -9,6 +10,7 @@ export interface DepthOptions{
   strength?:number;
   invert?:boolean;
   maxWidth?:number;
+  renderer?:'auto'|'cpu';
 }
 
 function size(source:Source){
@@ -49,17 +51,29 @@ export function depthView(canvas:HTMLCanvasElement,options:DepthOptions){
   const original=read.getImageData(0,0,w,h);
   read.clearRect(0,0,w,h);
   read.drawImage(depth,0,0,w,h);
-  const pixels=read.getImageData(0,0,w,h).data;
+  const depthPixels=read.getImageData(0,0,w,h);
+  const pixels=depthPixels.data;
+  let gpu=options.renderer==='cpu'||w*h<65536?undefined:depthGPU(w,h,original,depthPixels);
   const map=new Float32Array(w*h);
   for(let i=0;i<map.length;i++)map[i]=(pixels[4*i]/255-.5)*(invert?-2:2);
   const output=ctx.createImageData(w,h);
   canvas.width=w;canvas.height=h;
   const controller=options.controller??createController(canvas);
+  let lastX=NaN,lastY=NaN;
   function paint({x,y}:View){
-    warp(original.data,map,output.data,w,h,x/.12*w*strength,-y/.09*w*strength);
+    const dx=x/.12*w*strength,dy=-y/.09*w*strength;
+    if(lastX===dx&&lastY===dy)return;
+    lastX=dx;lastY=dy;
+    if(gpu){
+      const sign=invert?-1:1;
+      if(gpu.draw(ctx!,dx*sign,dy*sign))return;
+      gpu.dispose();
+      gpu=undefined;
+    }
+    warp(original.data,map,output.data,w,h,dx,dy);
     ctx!.putImageData(output,0,0);
   }
   const off=controller.subscribe(paint);
-  return {controller,start:controller.start,stop:controller.stop,recenter:controller.recenter,reacquire:controller.reacquire,
-    dispose(){off();if(!options.controller)controller.dispose()}};
+  return {controller,get renderer(){return gpu?'webgl2':'cpu'},start:controller.start,stop:controller.stop,recenter:controller.recenter,reacquire:controller.reacquire,
+    dispose(){off();gpu?.dispose();gpu=undefined;if(!options.controller)controller.dispose()}};
 }

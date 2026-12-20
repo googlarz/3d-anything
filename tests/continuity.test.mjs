@@ -301,3 +301,71 @@ test('two nearby competing boxes cannot replace a healthy template during a cros
   lock.observe([box],290,g);
   assert.equal(lock.read(g,320),null);
 });
+
+test('same-location detector replies cannot replace a player during a short loss',()=>{
+  const a=frame(),b=Uint8Array.from(a,v=>255-v);
+  for(const policy of ['sticky','locked']){
+    const lock=new FaceLock(policy);
+    lock.observe([box],0,a);lock.observe([box],50,a);
+    assert.ok(lock.read(a,100));
+    for(let t=133;t<500;t+=33){
+      assert.equal(lock.read(b,t),null);
+      lock.observe([box],t,b);
+    }
+    assert.ok(lock.read(a,510));
+    assert.equal(lock.read(b,1300),null);
+    lock.observe([box],1350,b);lock.observe([box],1430,b);
+    assert.equal(!!lock.read(b,1440),policy==='sticky');
+    if(policy==='locked'){
+      assert.ok(lock.requiresSelection);
+      lock.choose(.5,.5,1500);
+      lock.observe([box],1510,b);lock.observe([box],1560,b);
+      assert.ok(lock.read(b,1570));
+    }
+  }
+});
+
+test('moving calibration covers elapsed time at high input rates',()=>{
+  for(const hz of [165,240,500]){
+    const m=new Motion(9/16,true);
+    for(let i=0;i<2*hz;i++)m.push({...base,x:.5+.15*Math.sin(2*Math.PI*i/hz)},1000*i/hz);
+    assert.ok(m.ready);
+  }
+});
+
+test('display rejects corrupt and reversed clock samples without poisoning the spring',()=>{
+  const m=new DisplayMotion(),p={x:.08,y:0,z:.6};
+  const first=m.step(p,20);
+  assert.deepEqual(m.step(p,NaN),first);
+  assert.deepEqual(m.step(p,10),first);
+  assert.deepEqual(m.step({...p,x:Infinity},30),first);
+  assert.deepEqual(m.step(p,32,0),first);
+  assert.ok(m.step(p,40).x>first.x);
+  m.reset();
+  assert.deepEqual(m.step(p,20),first);
+});
+
+test('display prediction cuts moving lag without increasing stationary jitter',()=>{
+  for(const hz of [30,60]){
+    assert.ok(run(true,hz,0,.0007,1.15).roughnessMM<=.008);
+    const slow=run(true,hz,.6,.0007,1.15);
+    assert.ok(slow.lagMs<=(hz===30?42:50)&&slow.rmseMM<1.3);
+    const fast=run(true,hz,1.1,.0007,1.15);
+    assert.ok(fast.lagMs<=(hz===30?39:44)&&fast.rmseMM<2.2);
+  }
+});
+
+test('unrelated texture at the same coordinates cannot reseed the active patch',()=>{
+  const a=frame(),b=new Uint8Array(a.length),lock=new FaceLock();
+  for(let i=0;i<b.length;i++){
+    const x=i%160-80,y=Math.floor(i/160)-45;
+    if(Math.abs(x)<20&&Math.abs(y)<16)b[i]=130+65*Math.cos(x*.91-y*.3)+39*Math.sin(y*.59+x*.35);
+  }
+  lock.observe([box],0,a);lock.observe([box],50,a);
+  assert.ok(lock.read(a,100));
+  for(let t=133;t<400;t+=33){
+    assert.equal(lock.read(b,t),null);
+    if(t===199||t===265)lock.observe([box],t,b);
+  }
+  assert.ok(lock.read(a,410));
+});
