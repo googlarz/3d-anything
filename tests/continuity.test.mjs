@@ -142,3 +142,19 @@ test('a candidate triggers a fast confirmation and steady follow releases detect
   lock.read(new Uint8Array(g.length),120);
   assert.equal(lock.detectionInterval,78);
 });
+
+import {Continuity} from '../dist/monitor.js';
+test('session report excludes warmup and counts each ongoing gap exactly once',()=>{
+  const metrics=new Continuity();
+  metrics.sample(0,false);
+  assert.equal(metrics.summary(900),null);
+  metrics.sample(1000,true);
+  metrics.sample(1200,true);
+  assert.equal(metrics.summary(1400).gaps,0);
+  metrics.sample(1450,false);
+  assert.equal(metrics.summary(1500).gaps,1);
+  assert.equal(metrics.summary(2100).gaps,1);
+  metrics.sample(2200,true);
+  assert.deepEqual(metrics.summary(2200),{seconds:1,validPercent:75,gaps:1,longestMs:1000});
+  assert.equal(metrics.summary(2600).gaps,2);
+});

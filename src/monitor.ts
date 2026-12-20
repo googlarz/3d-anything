@@ -38,3 +38,40 @@ export class Monitor {
     return report;
   }
 }
+
+/** One camera session. Exclude initial acquisition from interruption counts. */
+export class Continuity {
+  private last=NaN;
+  private first=NaN;
+  private longest=0;
+  private interruptions=0;
+  private samples=0;
+  private valid=0;
+
+  sample(time:number,valid:boolean){
+    if(!Number.isFinite(time)||time<this.last)return;
+    if(!Number.isFinite(this.first)){
+      if(!valid)return;
+      this.first=this.last=time;
+    }
+    this.samples++;
+    if(valid){
+      const gap=time-this.last;
+      if(gap>200)this.interruptions++;
+      this.longest=Math.max(this.longest,gap);
+      this.last=time;
+      this.valid++;
+    }
+  }
+
+  summary(time:number){
+    if(!this.samples)return null;
+    const age=Math.max(0,time-this.last);
+    return {
+      seconds:Math.floor(Math.max(0,time-this.first)/1000),
+      validPercent:Math.round(1000*this.valid/this.samples)/10,
+      gaps:this.interruptions+Number(age>200),
+      longestMs:Math.round(Math.max(age,this.longest))
+    };
+  }
+}

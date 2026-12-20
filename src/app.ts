@@ -1,7 +1,7 @@
 import {Motion,DisplayMotion,startBrowser,type Sample} from './index.js';
 import {init} from './render.js';
 import {readGLB,MAX_GLB_BYTES} from './glb.js';
-import {Monitor} from './monitor.js';
+import {Monitor,Continuity} from './monitor.js';
 
 const el=(id:string)=>document.getElementById(id)!;
 const canvas=document.querySelector('canvas')!;
@@ -20,6 +20,7 @@ const scenes=['The Portal','Afterglow','Facet','Moonrise','Orbit','My model'];
 let motion=new Motion(9/16,true),pointer=home(),index=0;
 let session:AbortController|undefined;
 let draw:ReturnType<typeof init>|undefined;
+let continuity=new Continuity();
 let monitor=new Monitor(),lastFace=-Infinity,everDetected=false,ready=false;
 let auto=false,tour=false,changedAt=0,modelLoaded=false,upload=0;
 let rotation={x:0,y:0,scale:1};
@@ -306,6 +307,7 @@ button.onclick=async()=>{
   preview.classList.toggle('selectable',ui.faceLock);
   preview.title=ui.faceLock?'Click a face to follow it':'Mirrored preview';
   resetGuide();setPreview();
+  continuity=new Continuity();
   monitor=new Monitor();
   tag('Starting camera','wait');
   motion=new Motion(mac ? .75 : 9/16,true);
@@ -318,6 +320,7 @@ button.onclick=async()=>{
     received=true;
     const time=performance.now();
     monitor.sample(time,!!s);
+    continuity.sample(time,!!s);
     if(ui.faceLock){
       if(s){
         searchingSince=NaN;
@@ -392,8 +395,10 @@ function frame(time:number){
   const report=monitor.tick(time);
   if(report&&!stats.hidden){
     const {fps,p95,samples,coverage,gap}=report;
+    const total=session?continuity.summary(time):null;
     stats.textContent=fps+' FPS · p95 '+p95+' ms'+
       (session?'\n'+samples+' samples/s · '+(coverage??0)+'% valid\nLongest gap '+gap+' ms':'')+
+      (total?'\nSession '+total.seconds+'s · '+total.validPercent+'% valid\nGaps >200ms '+total.gaps+' · max '+total.longestMs+'ms':'')+
       '\nXYZ cm  '+[pose.x,pose.y,pose.z].map(v=>(v*100).toFixed(1)).join('  ')+
       '\nRender scale '+draw.quality().toFixed(2)+'×';
   }

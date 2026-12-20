@@ -2709,6 +2709,7 @@ const scenes = ['The Portal', 'Afterglow', 'Facet', 'Moonrise', 'Orbit', 'My mod
 let motion = new index_js_1.Motion(9 / 16, true), pointer = home(), index = 0;
 let session;
 let draw;
+let continuity = new monitor_js_1.Continuity();
 let monitor = new monitor_js_1.Monitor(), lastFace = -Infinity, everDetected = false, ready = false;
 let auto = false, tour = false, changedAt = 0, modelLoaded = false, upload = 0;
 let rotation = { x: 0, y: 0, scale: 1 };
@@ -3068,6 +3069,7 @@ button.onclick = async () => {
     preview.title = ui.faceLock ? 'Click a face to follow it' : 'Mirrored preview';
     resetGuide();
     setPreview();
+    continuity = new monitor_js_1.Continuity();
     monitor = new monitor_js_1.Monitor();
     tag('Starting camera', 'wait');
     motion = new index_js_1.Motion(mac ? .75 : 9 / 16, true);
@@ -3082,6 +3084,7 @@ button.onclick = async () => {
         received = true;
         const time = performance.now();
         monitor.sample(time, !!s);
+        continuity.sample(time, !!s);
         if (ui.faceLock) {
             if (s) {
                 searchingSince = NaN;
@@ -3181,8 +3184,10 @@ function frame(time) {
     const report = monitor.tick(time);
     if (report && !stats.hidden) {
         const { fps, p95, samples, coverage, gap } = report;
+        const total = session ? continuity.summary(time) : null;
         stats.textContent = fps + ' FPS · p95 ' + p95 + ' ms' +
             (session ? '\n' + samples + ' samples/s · ' + (coverage ?? 0) + '% valid\nLongest gap ' + gap + ' ms' : '') +
+            (total ? '\nSession ' + total.seconds + 's · ' + total.validPercent + '% valid\nGaps >200ms ' + total.gaps + ' · max ' + total.longestMs + 'ms' : '') +
             '\nXYZ cm  ' + [pose.x, pose.y, pose.z].map(v => (v * 100).toFixed(1)).join('  ') +
             '\nRender scale ' + draw.quality().toFixed(2) + '×';
     }
@@ -3200,7 +3205,7 @@ catch (e) {
 },"./monitor.js":function(exports,require){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.Monitor = void 0;
+exports.Continuity = exports.Monitor = void 0;
 /** Rolling counters only. Never retain camera frames or viewer coordinates. */
 class Monitor {
     intervals = [];
@@ -3245,6 +3250,45 @@ class Monitor {
     }
 }
 exports.Monitor = Monitor;
+/** One camera session. Exclude initial acquisition from interruption counts. */
+class Continuity {
+    last = NaN;
+    first = NaN;
+    longest = 0;
+    interruptions = 0;
+    samples = 0;
+    valid = 0;
+    sample(time, valid) {
+        if (!Number.isFinite(time) || time < this.last)
+            return;
+        if (!Number.isFinite(this.first)) {
+            if (!valid)
+                return;
+            this.first = this.last = time;
+        }
+        this.samples++;
+        if (valid) {
+            const gap = time - this.last;
+            if (gap > 200)
+                this.interruptions++;
+            this.longest = Math.max(this.longest, gap);
+            this.last = time;
+            this.valid++;
+        }
+    }
+    summary(time) {
+        if (!this.samples)
+            return null;
+        const age = Math.max(0, time - this.last);
+        return {
+            seconds: Math.floor(Math.max(0, time - this.first) / 1000),
+            validPercent: Math.round(1000 * this.valid / this.samples) / 10,
+            gaps: this.interruptions + Number(age > 200),
+            longestMs: Math.round(Math.max(age, this.longest))
+        };
+    }
+}
+exports.Continuity = Continuity;
 
 }};const cache={};function load(id){if(!cache[id]){cache[id]={};modules[id](cache[id],load)}return cache[id]}load("./app.js")})();</script>
 </body></html>

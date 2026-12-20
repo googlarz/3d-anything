@@ -1,6 +1,6 @@
 # 3D Anything 0.3.0
 
-[Integration examples](INTEGRATIONS.md) · [Download standalone demo](https://github.com/googlarz/3d-anything/releases/download/v0.3.0/3D-Anything.html)
+[Open live demo](https://googlarz.github.io/3d-anything/) · [Integration examples](INTEGRATIONS.md) · [Download standalone demo](https://github.com/googlarz/3d-anything/releases/download/v0.3.0/3D-Anything.html)
 
 A single-viewer head-coupled perspective prototype. Move sideways to reveal surfaces behind an occluder. Objects on the physical screen plane stay fixed. Both eyes see the same image.
 
@@ -8,7 +8,7 @@ A single-viewer head-coupled perspective prototype. Move sideways to reveal surf
 
 **Offline web demo** — download `3D-Anything.html` and open it directly in a modern desktop browser with WebGL 2 and local camera support. Use a separate window if an embedded preview blocks permission. Choose **Start camera**, allow video and face the centre briefly. Move sideways about 10 cm. Select **Recenter** after moving your chair. The default **Face lock** runs locally in a worker. It needs permission to start a blob worker. If unavailable, choose **Manual target** and centre yourself before calibration. The demo releases the camera when hidden or stopped.
 
-**Motion** — start with **Smooth**. Choose **Steady** for extra damping or **Fast** for quicker response. Leave **Track depth** off for a stable distance. Click a face in the mirrored preview to select a viewer. The tracker matches regions of the image and can switch viewers after a full occlusion. It briefly holds the last pose through missing samples, then eases home. This does not imply continuous detection. Press M for frame rate, frame interval p95, valid sample rate and longest gap in each reporting window. These describe frame delivery and sample availability, not sensor latency or identity.
+**Motion** — start with **Smooth**. Choose **Steady** for extra damping or **Fast** for quicker response. Leave **Track depth** off for a stable distance. Click a face in the mirrored preview to select a viewer. The tracker matches regions of the image and can switch viewers after a full occlusion. It briefly holds the last pose through missing samples, then eases home. This does not imply continuous detection. Press M for frame rate, frame interval p95, valid sample rate and longest gap in each reporting window. The session totals start at the first valid sample. A gap counts once when more than 200 ms pass between valid samples, including an ongoing gap. Valid percentage measures received samples, so a stalled camera can still show 100% alongside a long gap. These describe frame delivery and sample availability, not sensor latency or identity.
 
 **Explore** — move the pointer or drag on touchscreens. Use 1–5 or the arrow keys to browse scenes, R to recenter and F for fullscreen. Open `examples/Aurora.glb` to try an imported model. Drag to rotate and scroll to zoom. See [embedding and model support](ELEMENT.md).
 
