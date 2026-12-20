@@ -1473,16 +1473,18 @@ async function startBrowser(onSample, onError, signal, assets = defaults, ui) {
     let aspect = 0;
     let restarting = false;
     let freshness;
-    let silenceMs = 180;
+    let silenceDeadline = 0;
     function checkFreshness() {
         freshness = undefined;
         if (stopped || !state || state.lastSeenMs === null)
             return;
         const now = performance.now(), age = now - previousFrame;
-        if (age >= silenceMs)
+        if (now >= silenceDeadline)
             state.frame(false, now);
-        if (!stopped && age <= 700)
-            freshness = setTimeout(checkFreshness, Math.ceil((age < silenceMs ? silenceMs : 701) - age));
+        if (!stopped && age <= 700) {
+            const next = now < silenceDeadline ? silenceDeadline : previousFrame + 701;
+            freshness = setTimeout(checkFreshness, Math.max(1, Math.ceil(next - now)));
+        }
     }
     function geometry() {
         if (stopped || !video.videoWidth || !video.videoHeight)
@@ -1679,7 +1681,9 @@ async function startBrowser(onSample, onError, signal, assets = defaults, ui) {
                 // Avoid reporting recovery between regular slow frames. A stall
                 // cannot extend the next timeout or change the 701 ms loss deadline.
                 const interval = frameTime - previousFrame;
-                silenceMs = interval <= 275 ? Math.max(180, interval * 1.25) : 180;
+                // Delivery silence starts at the accepted callback. Keep the hard
+                // loss deadline anchored to capture, even for delayed streams.
+                silenceDeadline = lastFrame + (interval <= 275 ? Math.max(180, interval * 1.25) : 180);
                 previousFrame = frameTime;
                 lastTime = video.currentTime;
                 if (tracker) {
@@ -3114,7 +3118,8 @@ function cameraReader(emit, notify, onFailure, policy = 'sticky', initialAspect 
         }
     }
     let worker = spawn(), lastRestart = -Infinity;
-    let stopped = false, busy = false, started = -Infinity;
+    // Capture identifies the source frame. Only dispatch measures worker cost.
+    let stopped = false, busy = false, capturedAt = -Infinity, dispatchedAt = -Infinity;
     const lock = new FaceLock(policy), budget = new DetectionBudget();
     lock.setAspect(initialAspect);
     const snapshot = new Uint8Array(160 * 90);
@@ -3157,7 +3162,7 @@ function cameraReader(emit, notify, onFailure, policy = 'sticky', initialAspect 
         lastRestart = now;
         staleSince = NaN;
         busy = false;
-        started = -Infinity;
+        capturedAt = -Infinity;
         attach(worker);
     }
     function attach(owner) {
@@ -3168,13 +3173,14 @@ function cameraReader(emit, notify, onFailure, policy = 'sticky', initialAspect 
         owner.onerror = interrupted;
         owner.onmessageerror = interrupted;
         owner.onmessage = ({ data }) => {
-            if (stopped || worker !== owner || !busy || data.time !== started)
+            if (stopped || worker !== owner || !busy || data.time !== capturedAt)
                 return;
             busy = false;
             const now = performance.now();
-            if (now - data.time <= 220) {
+            const cost = now - dispatchedAt;
+            if (cost <= 220) {
                 staleSince = NaN;
-                budget.record(now - data.time);
+                budget.record(cost);
                 lock.observe(data.faces, data.time, snapshot);
             }
             else if (!Number.isFinite(staleSince))
@@ -3196,7 +3202,7 @@ function cameraReader(emit, notify, onFailure, policy = 'sticky', initialAspect 
             lock.invalidate();
             // Retire any in-flight result from the previous geometry.
             busy = false;
-            started = -Infinity;
+            capturedAt = -Infinity;
             snapshot.fill(0);
         },
         get quality() { return lock.quality; },
@@ -3204,7 +3210,7 @@ function cameraReader(emit, notify, onFailure, policy = 'sticky', initialAspect 
         choose(x, y) {
             lock.choose(x, y, performance.now());
             if (!busy)
-                started = -Infinity;
+                capturedAt = -Infinity;
         },
         tick(video, frameTime = performance.now()) {
             if (stopped)
@@ -3212,7 +3218,7 @@ function cameraReader(emit, notify, onFailure, policy = 'sticky', initialAspect 
             const now = performance.now();
             // Only a pending job or repeated late replies indicate detector trouble.
             // The video source has its own watchdog in startBrowser.
-            if ((busy && now - started > 1200) || now - staleSince > 3500)
+            if ((busy && now - dispatchedAt > 1200) || now - staleSince > 3500)
                 recover(now);
             if (stopped)
                 return;
@@ -3230,9 +3236,9 @@ function cameraReader(emit, notify, onFailure, policy = 'sticky', initialAspect 
             const sample = lock.read(gray, frameTime);
             // Switch to the acquisition cadence as soon as the patch is lost,
             // even if the next periodic validation is still hundreds of ms away.
-            if (!busy && frameTime - started >= budget.interval(lock.detectionInterval)) {
+            if (!busy && frameTime - capturedAt >= budget.interval(lock.detectionInterval)) {
                 busy = true;
-                started = frameTime;
+                capturedAt = frameTime;
                 snapshot.set(gray);
                 const w = Math.min(256, Math.round(256 / ratio)), h = Math.min(256, Math.round(256 * ratio));
                 if (fine.width !== w)
@@ -3241,6 +3247,7 @@ function cameraReader(emit, notify, onFailure, policy = 'sticky', initialAspect 
                     fine.height = h;
                 full.drawImage(video, 0, 0, w, h);
                 const pixels = full.getImageData(0, 0, w, h).data;
+                dispatchedAt = performance.now();
                 worker.postMessage({ pixels, time: frameTime, w, h }, [pixels.buffer]);
             }
             emit(sample);
@@ -3810,7 +3817,7 @@ function frame(time) {
             tag('Multiple faces · click to select', 'wait');
         else if (time - lastFace > 700)
             tag('Looking for viewer', 'wait');
-        else if (time - lastFace > 180)
+        else if (time - lastFace > 180 && tracking.status !== 'tracking')
             tag('Holding position', 'wait');
         else if (!ready)
             tag('Calibrating', 'wait');

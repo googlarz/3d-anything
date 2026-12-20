@@ -251,7 +251,8 @@ export function cameraReader(emit:(value:Sample|null)=>void,notify:(message:stri
     }catch{throw Error('Face detection is blocked here. Choose Manual target in Settings.')}
   }
   let worker=spawn(),lastRestart=-Infinity;
-  let stopped=false, busy=false,started=-Infinity;
+  // Capture identifies the source frame. Only dispatch measures worker cost.
+  let stopped=false,busy=false,capturedAt=-Infinity,dispatchedAt=-Infinity;
   const lock=new FaceLock(policy),budget=new DetectionBudget();
   lock.setAspect(initialAspect);
   const snapshot=new Uint8Array(160*90);
@@ -281,7 +282,7 @@ export function cameraReader(emit:(value:Sample|null)=>void,notify:(message:stri
     lastRestart=now;
     staleSince=NaN;
     busy=false;
-    started=-Infinity;
+    capturedAt=-Infinity;
     attach(worker);
   }
   function attach(owner:Worker){
@@ -291,12 +292,13 @@ export function cameraReader(emit:(value:Sample|null)=>void,notify:(message:stri
     owner.onerror=interrupted;
     owner.onmessageerror=interrupted;
     owner.onmessage=({data}:MessageEvent<Response>)=>{
-      if(stopped||worker!==owner||!busy||data.time!==started)return;
+      if(stopped||worker!==owner||!busy||data.time!==capturedAt)return;
       busy=false;
       const now=performance.now();
-      if(now-data.time<=220){
+      const cost=now-dispatchedAt;
+      if(cost<=220){
         staleSince=NaN;
-        budget.record(now-data.time);
+        budget.record(cost);
         lock.observe(data.faces,data.time,snapshot);
       }else if(!Number.isFinite(staleSince))staleSince=now;
       snapshot.fill(0);
@@ -310,20 +312,20 @@ export function cameraReader(emit:(value:Sample|null)=>void,notify:(message:stri
     invalidate(){
       lock.invalidate();
       // Retire any in-flight result from the previous geometry.
-      busy=false;started=-Infinity;snapshot.fill(0);
+      busy=false;capturedAt=-Infinity;snapshot.fill(0);
     },
     get quality(){return lock.quality},
     get hint(){return lock.hint},
     choose(x:number,y:number){
       lock.choose(x,y,performance.now());
-      if(!busy)started=-Infinity;
+      if(!busy)capturedAt=-Infinity;
     },
     tick(video:HTMLVideoElement,frameTime=performance.now()){
       if(stopped)return;
       const now=performance.now();
       // Only a pending job or repeated late replies indicate detector trouble.
       // The video source has its own watchdog in startBrowser.
-      if((busy && now-started>1200)||now-staleSince>3500)recover(now);
+      if((busy && now-dispatchedAt>1200)||now-staleSince>3500)recover(now);
       if(stopped)return;
       const ratio=video.videoHeight/video.videoWidth||9/16;
       lock.setAspect(ratio);
@@ -335,15 +337,16 @@ export function cameraReader(emit:(value:Sample|null)=>void,notify:(message:stri
       const sample=lock.read(gray,frameTime);
       // Switch to the acquisition cadence as soon as the patch is lost,
       // even if the next periodic validation is still hundreds of ms away.
-      if(!busy && frameTime-started>=budget.interval(lock.detectionInterval)){
+      if(!busy && frameTime-capturedAt>=budget.interval(lock.detectionInterval)){
         busy=true;
-        started=frameTime;
+        capturedAt=frameTime;
         snapshot.set(gray);
         const w=Math.min(256,Math.round(256/ratio)),h=Math.min(256,Math.round(256*ratio));
         if(fine.width!==w)fine.width=w;
         if(fine.height!==h)fine.height=h;
         full.drawImage(video,0,0,w,h);
         const pixels=full.getImageData(0,0,w,h).data;
+        dispatchedAt=performance.now();
         worker.postMessage({pixels,time:frameTime,w,h},[pixels.buffer]);
       }
       emit(sample);

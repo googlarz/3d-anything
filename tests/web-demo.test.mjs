@@ -8,7 +8,7 @@ const html=readFileSync('3D-Anything.html','utf8');
 const source=html.split('<script>')[1].split('</script>')[0];
 
 test('offline HTML starts camera, locks on, bridges loss and reacquires in the same session',async()=>{
-  let t=0,render,frame,closed=0,terminated=0,cameras=0,workerCode='',runs=0;
+  let t=200,render,frame,closed=0,terminated=0,cameras=0,workerCode='',runs=0;
   let gray=new Uint8Array(256*144);
   let pose;
   const gl=new Proxy({
@@ -43,7 +43,7 @@ test('offline HTML starts camera, locks on, bridges loss and reacquires in the s
       return surface;
     }
   };
-  let stall=false,late;
+  let stall=false,late,processing=30,delay=200;
   class Worker {
     constructor(){
       this.context={self:{postMessage:data=>this.onmessage({data})},atob};
@@ -52,6 +52,7 @@ test('offline HTML starts camera, locks on, bridges loss and reacquires in the s
     postMessage(data){
       runs++;
       if(stall){late=()=>this.onerror?.();return}
+      t+=processing;
       this.context.self.onmessage({data});
     }
     terminate(){terminated++}
@@ -78,8 +79,19 @@ test('offline HTML starts camera, locks on, bridges loss and reacquires in the s
       gray.fill(65);
       if(cx!==null)portrait(gray,cx,72,60);
       t+=1000/60;render(t);
-      t+=1000/60;frame();render(t);
+      t+=1000/60;frame(t,{captureTime:t-delay});render(t);
     }
+    // A genuinely late worker cannot seed a lock, even on a fresh stream.
+    processing=230;delay=0;
+    for(let i=0;i<6;i++)step(128);
+    assert.equal(element('status').textContent,'Finding viewer');
+    assert.equal(terminated,0);
+    processing=30;delay=200;
+    // 200 ms delivery + 30 ms detector time must not look like a slow worker.
+    for(let i=0;i<30;i++)step(128);
+    assert.equal(element('status').textContent,'Tracking live');
+    assert.equal(terminated,0);
+    processing=delay=0;
     for(let i=0;i<30;i++)step(128);
     assert.equal(element('status').textContent,'Tracking live');
     for(let i=1;i<=30;i++)step(128+i);
@@ -98,6 +110,12 @@ test('offline HTML starts camera, locks on, bridges loss and reacquires in the s
     for(let i=0;i<30;i++)step(128);
     assert.doesNotMatch(element('hint').textContent,/Manual target/);
     assert.equal(element('status').textContent,'Tracking live');
+    // The preview should agree with the SDK between normal slow frames.
+    for(let i=0;i<5;i++){
+      t+=250;frame();render(t);
+      render(t+210);
+      assert.equal(element('status').textContent,'Tracking live');
+    }
     // A delayed camera frame should not be mistaken for a failed detector.
     t+=3900;
     step(128);

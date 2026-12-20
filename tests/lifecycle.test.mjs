@@ -324,10 +324,10 @@ test('raw detector closes its worker if initialization notification throws',t=>{
   assert.equal(live,0);
 });
 
-test('regular 4 Hz frames stay tracking, then a real stall enters recovery and loss',async t=>{
+for(const delay of [0,150,220])test('4 Hz delivery with '+delay+' ms delay distinguishes silence from capture age',async t=>{
   const {start,ui,replace,frames,video}=fixture(t);
   t.mock.timers.enable({apis:['setTimeout']});
-  let now=0;
+  let now=delay;
   replace('performance',{now:()=>now});
   const advance=ms=>{now+=ms;t.mock.timers.tick(ms)};
   Object.assign(video,{videoWidth:640,videoHeight:480});
@@ -344,7 +344,7 @@ test('regular 4 Hz frames stay tracking, then a real stall enters recovery and l
   const frame=()=>{
     const [id,fn]=frames.entries().next().value;
     frames.delete(id);
-    fn(now,{captureTime:now});
+    fn(now,{captureTime:now-delay});
     assert.equal(state.status,'tracking');
   };
   frame();
@@ -352,11 +352,15 @@ test('regular 4 Hz frames stay tracking, then a real stall enters recovery and l
   for(let i=0;i<8;i++){
     advance(180);
     assert.equal(state.status,'tracking');
-    advance(70);frame();
+    advance(69);
+    assert.equal(state.status,'tracking');
+    advance(1);frame();
   }
   advance(350);
   assert.equal(state.status,'recovering');
-  advance(351);
+  advance(350-delay);
+  assert.notEqual(state.status,'lost');
+  advance(1);
   assert.equal(state.status,'lost');
   frame();
 });

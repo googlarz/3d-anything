@@ -406,7 +406,7 @@ function frame(time:number){
     if(ui.targetPolicy==='locked'&&tracking.status==='lost')tag('Click your face or press R','wait');
     else if(tracking.status==='ambiguous')tag('Multiple faces · click to select','wait');
     else if(time-lastFace>700)tag('Looking for viewer','wait');
-    else if(time-lastFace>180)tag('Holding position','wait');
+    else if(time-lastFace>180&&tracking.status!=='tracking')tag('Holding position','wait');
     else if(!ready)tag('Calibrating','wait');
     else tag(ui.local&&!ui.faceLock?'Manual target':'Tracking live');
   }

@@ -74,13 +74,16 @@ export async function startBrowser(
   let aspect=0;
   let restarting=false;
   let freshness:ReturnType<typeof setTimeout>|undefined;
-  let silenceMs=180;
+  let silenceDeadline=0;
   function checkFreshness(){
     freshness=undefined;
     if(stopped||!state||state.lastSeenMs===null)return;
     const now=performance.now(),age=now-previousFrame;
-    if(age>=silenceMs)state.frame(false,now);
-    if(!stopped&&age<=700)freshness=setTimeout(checkFreshness,Math.ceil((age<silenceMs?silenceMs:701)-age));
+    if(now>=silenceDeadline)state.frame(false,now);
+    if(!stopped&&age<=700){
+      const next=now<silenceDeadline?silenceDeadline:previousFrame+701;
+      freshness=setTimeout(checkFreshness,Math.max(1,Math.ceil(next-now)));
+    }
   }
   function geometry(){
     if(stopped||!video.videoWidth||!video.videoHeight)return;
@@ -237,7 +240,9 @@ export async function startBrowser(
         // Avoid reporting recovery between regular slow frames. A stall
         // cannot extend the next timeout or change the 701 ms loss deadline.
         const interval=frameTime-previousFrame;
-        silenceMs=interval<=275?Math.max(180,interval*1.25):180;
+        // Delivery silence starts at the accepted callback. Keep the hard
+        // loss deadline anchored to capture, even for delayed streams.
+        silenceDeadline=lastFrame+(interval<=275?Math.max(180,interval*1.25):180);
         previousFrame=frameTime;
         lastTime = video.currentTime;
         if(tracker){
