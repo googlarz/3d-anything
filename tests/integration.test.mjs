@@ -134,6 +134,7 @@ test('concurrent camera starts share the permission outcome and can retry',async
 });
 
 import {PerspectiveCamera} from 'three';
+import {Motion} from '../dist/motion.js';
 import {createController} from '../dist/dom.js';
 
 test('dispose preserves host projection changes before and after the last update',()=>{
@@ -150,24 +151,60 @@ test('dispose preserves host projection changes before and after the last update
   }
 });
 
+function simulatedCapture(t){
+  const tracks=[];
+  function replace(name,value){
+    const old=Object.getOwnPropertyDescriptor(globalThis,name);
+    Object.defineProperty(globalThis,name,{value,configurable:true});
+    t.after(()=>old?Object.defineProperty(globalThis,name,old):delete globalThis[name]);
+  }
+  replace('document',Object.assign(new EventTarget(),{createElement:n=>n==='video'?{
+    play(){},pause(){},requestVideoFrameCallback(){return 1},cancelVideoFrameCallback(){},
+    videoWidth:640,videoHeight:360
+  }:{getContext:()=>({})}}));
+  replace('Worker',class{terminate(){}});
+  replace('navigator',{mediaDevices:{async getUserMedia(){
+    const track=Object.assign(new EventTarget(),{stops:0,stop(){this.stops++}});
+    tracks.push(track);
+    return {getTracks:()=>[track]};
+  }}});
+  return {tracks,replace};
+}
+
+test('shared controller finishes depth-only motion after stop and releases the display clock',async t=>{
+  const {replace}=simulatedCapture(t);
+  let frame,time=0;
+  replace('requestAnimationFrame',fn=>{assert.equal(frame,undefined);frame=fn;return 1});
+  replace('cancelAnimationFrame',()=>{frame=undefined});
+  // DOM capture currently fixes the span. Inject a depth change at the motion boundary.
+  t.mock.method(Motion.prototype,'read',()=>({x:0,y:0,z:.4}));
+  const controller=createController(new EventTarget());
+  controller.subscribe(()=>{});
+  function step(){
+    const tick=frame;frame=undefined;
+    tick(time+=1000/60);
+    return controller.eye.z;
+  }
+  try{
+    await controller.start();
+    for(let n=0;n<40;n++)step();
+    assert.ok(Math.abs(controller.eye.z-.4)<1e-5);
+    controller.stop();
+    let z=step();
+    assert.ok(z>.4&&z<.6);
+    for(let n=0;frame&&n<60;n++){
+      const next=step();
+      assert.ok(next>=z&&next<=.6);
+      z=next;
+    }
+    assert.ok(Math.abs(z-.6)<=1e-5,'final z='+z);
+    assert.equal(frame,undefined);
+  }finally{controller.dispose()}
+});
+
 for(const mode of ['sdk','dom']){
   test(mode+' abort rejects pending starts and idle restart remains stoppable',async t=>{
-    const tracks=[];
-    function replace(name,value){
-      const old=Object.getOwnPropertyDescriptor(globalThis,name);
-      Object.defineProperty(globalThis,name,{value,configurable:true});
-      t.after(()=>old?Object.defineProperty(globalThis,name,old):delete globalThis[name]);
-    }
-    replace('document',Object.assign(new EventTarget(),{createElement:n=>n==='video'?{
-      play(){},pause(){},requestVideoFrameCallback(){return 1},cancelVideoFrameCallback(){},
-      videoWidth:640,videoHeight:360
-    }:{getContext:()=>({})}}));
-    replace('Worker',class{terminate(){}});
-    replace('navigator',{mediaDevices:{async getUserMedia(){
-      const track=Object.assign(new EventTarget(),{stops:0,stop(){this.stops++}});
-      tracks.push(track);
-      return {getTracks:()=>[track]};
-    }}});
+    const {tracks}=simulatedCapture(t);
     const view=mode==='sdk'?spatialize({camera:cameraFixture(),width:.5,height:.3,tracking:'manual'})
       :createController(new EventTarget());
     t.after(()=>view.dispose());

@@ -171,3 +171,34 @@ test('subscribing during paint produces one initial snapshot, not another call i
   assert.equal(childCalls,2);
   source.dispose();
 });
+
+test('React parallax follows delayed, replaced and removed roots without restarting on rerender',async t=>{
+  const host=dom(t),root=createRoot(host),shared=source();
+  let api,calls=0;
+  const subscribe=shared.subscribe.bind(shared);
+  shared.subscribe=fn=>{calls++;return subscribe(fn)};
+  function App({id}){
+    api=useParallax(shared);
+    return id?h('div',{ref:api.ref,key:id},h('b',{'data-depth':50,style:{translate:'2px'}})):null;
+  }
+  const render=id=>act(()=>root.render(h(App,{id})));
+  await render(null);
+  await assert.rejects(api.start(),/Attach/);
+  await render('a');
+  assert.equal(shared.live,true);
+  const old=host.querySelector('b');
+  shared.move(.1);
+  assert.equal(old.style.translate,'-5px 0px');
+  await render('a');
+  assert.equal(calls,1);
+  await render('b');
+  assert.equal(old.style.translate,'2px');
+  assert.equal(api.ref.current,host.firstChild);
+  shared.move(.2);
+  assert.equal(host.querySelector('b').style.translate,'-10px 0px');
+  await render(null);
+  assert.equal(shared.live,false);
+  assert.equal(api.ref.current,null);
+  await assert.rejects(api.start(),/Attach/);
+  await act(()=>root.unmount());
+});

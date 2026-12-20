@@ -41,7 +41,7 @@ export function Product() {
 }
 ```
 
-The viewer wraps the [Web Component](ELEMENT.md) and has its own camera controls. The hook moves annotated HTML descendants. Use a single camera owner at a time.
+The viewer wraps the [Web Component](ELEMENT.md) and has its own camera controls. The hook moves annotated HTML descendants. You can render the root conditionally or replace it with a new key. Detaching the ref restores layer styles and stops an owned camera. A shared controller stays active. Call start again after attaching a new root if the hook owns the camera. Use a single camera owner at a time.
 
 ## React Three Fiber 9
 

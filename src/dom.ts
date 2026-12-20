@@ -22,7 +22,7 @@ export function createController(surface:HTMLElement, onError?:(error:Error)=>vo
     const target=session?motion.read(time):pointer;
     eye=display.step(target,time,session?1.15:.8);
     for(const fn of listeners)if(listeners.has(fn))deliver(fn,{...eye},onError);
-    if(session||Math.hypot(target.x-eye.x,target.y-eye.y)>.00001)wake();
+    if(session||Math.hypot(target.x-eye.x,target.y-eye.y,target.z-eye.z)>.00001)wake();
   }
   function point(e:PointerEvent){
     if(session)return;
