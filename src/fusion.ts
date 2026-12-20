@@ -23,14 +23,17 @@ export class FaceLock {
     return Math.hypot(a.x-b.x,(a.y-b.y)*this.aspect);
   }
   private acquired=false;
+  private crowdAt=-Infinity;
+  private get crowded(){return this.lastGood-this.crowdAt<=crossingWindowMs}
+  private waitingForChoice=false;
   invalidate(){
     if(this.choice && this.policy==='locked')this.acquired=true;
     this.choice=this.box=undefined;
-    this.lastDetection=this.lastGood=this.severalAt=this.lastCandidate=-Infinity;
+    this.crowdAt=this.lastDetection=this.lastGood=this.severalAt=this.lastCandidate=-Infinity;
     this.patch=this.anchor=this.anchorFrame=this.pending=undefined;
     this.ambiguous=this.tied=false;
   }
-  get requiresSelection(){return this.policy==='locked'&&this.acquired&&!this.patch}
+  get requiresSelection(){return this.waitingForChoice || this.policy==='locked'&&this.acquired&&!this.patch}
   private patch?:Patch;
   private box?:Box;
   private pending?:Box;
@@ -47,6 +50,7 @@ export class FaceLock {
     return undefined;
   }
   get hint(){
+    if(this.waitingForChoice)return 'ambiguous' as const;
     if(this.requiresSelection)return undefined;
     if(this.ambiguous||this.tied||this.crossingDeadline!==undefined)return 'ambiguous' as const;
     if(this.pending)return 'confirming' as const;
@@ -69,6 +73,7 @@ export class FaceLock {
   // Let a viewer choose a region when the camera sees several faces.
   // This overrides geometry only, without recognizing anyone.
   choose(x:number,y:number,time:number){
+    this.waitingForChoice=false;
     this.acquired=false;
     this.choice={x,y,at:time};
     this.tied=false;
@@ -76,7 +81,7 @@ export class FaceLock {
     this.patch=undefined;
     this.box=this.pending=this.anchor=this.anchorFrame=undefined;
     this.ambiguous=false;
-    this.lastDetection=this.lastGood=this.severalAt=-Infinity;
+    this.crowdAt=this.lastDetection=this.lastGood=this.severalAt=-Infinity;
   }
 
   get needsDetection(){return !this.patch||this.misses>1}
@@ -111,6 +116,7 @@ export class FaceLock {
       single.size>.065 && single.size<.7 && single.x>.04 && single.x<.96 &&
       single.y>.05 && single.y<.95 &&
       (this.distance(single,this.box)>this.box.size*.78 || single.size>this.box.size*1.6);
+    if(boxes.length>1)this.crowdAt=time;
     if(boxes.length>1 || displaced)this.severalAt=time;
     // During a crossing, a bounding box alone cannot tell which person
     // emerged on which side. Keep matching the original image instead of
@@ -191,12 +197,13 @@ export class FaceLock {
     // Only a live match renews the grace period, never another bystander.
     const grace=this.crossing?crossingWindowMs:700;
     if(time-Math.max(this.lastGood,this.lockedAt)>grace){
+      this.waitingForChoice=this.policy==='sticky' && this.crowded;
       this.patch=undefined;
       this.ambiguous=false;
       return null;
     }
     // Reserve the extra relocation sweep for long gaps on slow streams.
-    const sample=this.patch.read(gray,!anchor && gap>=300);
+    const sample=this.patch.read(gray,!anchor && gap>=300,this.crowded);
     if(!sample){
       // A detector snapshot alone is not a validated player. Retry at
       // search cadence without losing an explicit selection.
@@ -223,6 +230,7 @@ export class FaceLock {
     const tolerance=this.patch.quality>=.9?clamp(this.period*2.5,200,450):150;
     const continuous=gap<tolerance && this.misses===0 && time-this.lastCandidate>1200;
     if(!continuous && time-this.lastDetection>2200 && time-this.lockedAt>2200){
+      this.waitingForChoice=this.policy==='sticky' && this.crowded;
       this.patch=undefined;
       return null;
     }
@@ -341,7 +349,7 @@ export function cameraReader(emit:(value:Sample|null)=>void,notify:(message:stri
     },
     get quality(){return lock.quality},
     get crossingDeadline(){return lock.crossingDeadline},
-    get hint(){return lock.requiresSelection?'lost' as const:lock.hint},
+    get hint(){return lock.hint??(lock.requiresSelection?'lost' as const:undefined)},
     choose(x:number,y:number){
       selectedAt=performance.now();
       lock.choose(x,y,selectedAt);

@@ -378,7 +378,8 @@ button.onclick=async()=>{
       }else if(!Number.isFinite(searchingSince))searchingSince=time;
       else if(!showingHelp && time-searchingSince>3200){
         showingHelp=true;
-        hint.textContent=ui.targetPolicy==='locked'?'Player lock · Click your face in the preview or press R to search again.':
+        hint.textContent=tracking.status==='ambiguous'?'Select your face in the preview or press R to search again.':
+          ui.targetPolicy==='locked'?'Player lock · Click your face in the preview or press R to search again.':
             'Face the light and look straight ahead. Still searching? Stop camera, choose Manual target in Settings and restart.';
       }
     }
@@ -436,7 +437,7 @@ function frame(time:number){
   draw(index,pose,time);
   if(session&&everDetected){
     if(ui.targetPolicy==='locked'&&tracking.status==='lost')tag('Click your face or press R','wait');
-    else if(tracking.status==='ambiguous')tag('Multiple faces · click to select','wait');
+    else if(tracking.status==='ambiguous')tag('Select your face or press R','wait');
     else if(time-lastFace>700)tag('Looking for viewer','wait');
     else if(time-lastFace>180&&tracking.status!=='tracking')tag('Holding position','wait');
     else if(!ready)tag('Calibrating','wait');

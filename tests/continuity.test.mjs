@@ -531,7 +531,7 @@ test('crossing grace runs from the last visual match, even after the second box 
       lock.observe([box],1100+dt,other);
     }
     assert.deepEqual(lock.read(g,1100+gap),gap<=1900?original:null,policy+' '+gap);
-    assert.equal(lock.requiresSelection,policy==='locked'&&gap>1900);
+    assert.equal(lock.requiresSelection,gap>1900);
   }
 });
 
@@ -564,4 +564,36 @@ test('one sudden foreground face cannot take over while hiding the original view
     assert.deepEqual(lock.read(g,1400),original);
     assert.equal(lock.hint,undefined);
   }
+});
+
+test('a late lookalike across the frame cannot steal a live crowd lock',()=>{
+  const g=frame(),far=frame(120),rival={...box,x:.75};
+  for(const policy of ['sticky','locked']){
+    const lock=new FaceLock(policy);
+    lock.observe([box],0,g);lock.observe([box],50,g);
+    const original=lock.read(g,100);
+    assert.ok(original);
+    lock.observe([box,rival],110,g);
+    for(let t=150;t<=1100;t+=50){
+      assert.equal(lock.read(far,t),null,'remote takeover '+t);
+      lock.observe([rival],t,far);
+    }
+    assert.deepEqual(lock.read(g,1150),original);
+  }
+});
+
+test('Auto waits for selection after crowd loss instead of bouncing to the survivor',()=>{
+  const g=frame(),blank=new Uint8Array(g.length),rival={...box,x:.75};
+  const lock=new FaceLock();
+  lock.observe([box],0,g);lock.observe([box],50,g);
+  assert.ok(lock.read(g,100));
+  lock.observe([box,rival],120,g);
+  for(let t=200;t<4000;t+=100){
+    assert.equal(lock.read(t<2100?blank:frame(120),t),null);
+    lock.observe([rival],t,frame(120));
+  }
+  assert.equal(lock.hint,'ambiguous');
+  lock.choose(.75,.5,4000);
+  lock.observe([rival],4010,frame(120));lock.observe([rival],4060,frame(120));
+  assert.ok(lock.read(frame(120),4070));
 });

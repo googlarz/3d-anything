@@ -152,7 +152,7 @@ body:is(:fullscreen,.focus) #leave{display:flex}
   <button id="tour" aria-pressed="false">Play all scenes</button>
   <button id="clear" hidden>Remove model</button>
 </section>
-<footer><span id="hint" role="status">Move your pointer or drag to explore. Scroll to move closer.</span><span>v0.3.23</span></footer>
+<footer><span id="hint" role="status">Move your pointer or drag to explore. Scroll to move closer.</span><span>v0.3.24</span></footer>
 </main><script>(()=>{const modules={"./render.js":function(exports,require){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -2368,7 +2368,7 @@ class Patch {
             }
         }
     }
-    read(gray, earlySearch = false) {
+    read(gray, earlySearch = false, nearbyOnly = false) {
         if (gray.length !== width * height)
             return null;
         if (!this.initialized) {
@@ -2377,6 +2377,10 @@ class Patch {
             this.initialized = true;
             return { x: this.last.x / width, y: this.last.y / height, span: 0.115, yaw: 0 };
         }
+        // A remote search can jump to a similar face in a crowd. Stay local
+        // and discard any pending relocation from before the crossing.
+        if (nearbyOnly && this.pending && Math.hypot(this.pending.x - this.last.x, this.pending.y - this.last.y) > 8)
+            this.pending = undefined;
         const prev = this.last;
         let match = { ...prev, score: this.score(gray, prev.x, prev.y, prev.scale, -2) };
         // A contrast-reversed periodic pattern can score almost perfectly one
@@ -2402,14 +2406,14 @@ class Patch {
                     : this.anchors(gray, pending, true) ?? match;
             }
             // Full-frame searches are only needed after sustained loss.
-            if (match.angle === undefined &&
+            if (!nearbyOnly && match.angle === undefined &&
                 (match.score < threshold || !this.visible(gray, match)) && this.searchDue(gray, earlySearch)) {
                 match = this.recover(gray, rough) ?? match;
             }
         }
         const distance = Math.hypot(match.x - prev.x, match.y - prev.y);
         const large = distance > 8 || Math.abs(match.scale - prev.scale) > 0.10;
-        if ((large && this.distractors[Math.round(match.y) * width + Math.round(match.x)]) ||
+        if ((nearbyOnly && distance > 8) || (large && this.distractors[Math.round(match.y) * width + Math.round(match.x)]) ||
             (match.angle === undefined && (match.score < (large || this.lost >= 3 ? 0.86 : 0.78) ||
                 (match.score < 0.95 && !this.visible(gray, match))))) {
             this.pending = undefined;
@@ -2944,15 +2948,18 @@ class FaceLock {
         return Math.hypot(a.x - b.x, (a.y - b.y) * this.aspect);
     }
     acquired = false;
+    crowdAt = -Infinity;
+    get crowded() { return this.lastGood - this.crowdAt <= crossingWindowMs; }
+    waitingForChoice = false;
     invalidate() {
         if (this.choice && this.policy === 'locked')
             this.acquired = true;
         this.choice = this.box = undefined;
-        this.lastDetection = this.lastGood = this.severalAt = this.lastCandidate = -Infinity;
+        this.crowdAt = this.lastDetection = this.lastGood = this.severalAt = this.lastCandidate = -Infinity;
         this.patch = this.anchor = this.anchorFrame = this.pending = undefined;
         this.ambiguous = this.tied = false;
     }
-    get requiresSelection() { return this.policy === 'locked' && this.acquired && !this.patch; }
+    get requiresSelection() { return this.waitingForChoice || this.policy === 'locked' && this.acquired && !this.patch; }
     patch;
     box;
     pending;
@@ -2970,6 +2977,8 @@ class FaceLock {
         return undefined;
     }
     get hint() {
+        if (this.waitingForChoice)
+            return 'ambiguous';
         if (this.requiresSelection)
             return undefined;
         if (this.ambiguous || this.tied || this.crossingDeadline !== undefined)
@@ -2994,6 +3003,7 @@ class FaceLock {
     // Let a viewer choose a region when the camera sees several faces.
     // This overrides geometry only, without recognizing anyone.
     choose(x, y, time) {
+        this.waitingForChoice = false;
         this.acquired = false;
         this.choice = { x, y, at: time };
         this.tied = false;
@@ -3001,7 +3011,7 @@ class FaceLock {
         this.patch = undefined;
         this.box = this.pending = this.anchor = this.anchorFrame = undefined;
         this.ambiguous = false;
-        this.lastDetection = this.lastGood = this.severalAt = -Infinity;
+        this.crowdAt = this.lastDetection = this.lastGood = this.severalAt = -Infinity;
     }
     get needsDetection() { return !this.patch || this.misses > 1; }
     // Once a plausible candidate arrives, ask for a second, independent
@@ -3037,6 +3047,8 @@ class FaceLock {
             single.size > .065 && single.size < .7 && single.x > .04 && single.x < .96 &&
             single.y > .05 && single.y < .95 &&
             (this.distance(single, this.box) > this.box.size * .78 || single.size > this.box.size * 1.6);
+        if (boxes.length > 1)
+            this.crowdAt = time;
         if (boxes.length > 1 || displaced)
             this.severalAt = time;
         // During a crossing, a bounding box alone cannot tell which person
@@ -3135,12 +3147,13 @@ class FaceLock {
         // Only a live match renews the grace period, never another bystander.
         const grace = this.crossing ? crossingWindowMs : 700;
         if (time - Math.max(this.lastGood, this.lockedAt) > grace) {
+            this.waitingForChoice = this.policy === 'sticky' && this.crowded;
             this.patch = undefined;
             this.ambiguous = false;
             return null;
         }
         // Reserve the extra relocation sweep for long gaps on slow streams.
-        const sample = this.patch.read(gray, !anchor && gap >= 300);
+        const sample = this.patch.read(gray, !anchor && gap >= 300, this.crowded);
         if (!sample) {
             // A detector snapshot alone is not a validated player. Retry at
             // search cadence without losing an explicit selection.
@@ -3167,6 +3180,7 @@ class FaceLock {
         const tolerance = this.patch.quality >= .9 ? clamp(this.period * 2.5, 200, 450) : 150;
         const continuous = gap < tolerance && this.misses === 0 && time - this.lastCandidate > 1200;
         if (!continuous && time - this.lastDetection > 2200 && time - this.lockedAt > 2200) {
+            this.waitingForChoice = this.policy === 'sticky' && this.crowded;
             this.patch = undefined;
             return null;
         }
@@ -3325,7 +3339,7 @@ function cameraReader(emit, notify, onFailure, policy = 'sticky', initialAspect 
         },
         get quality() { return lock.quality; },
         get crossingDeadline() { return lock.crossingDeadline; },
-        get hint() { return lock.requiresSelection ? 'lost' : lock.hint; },
+        get hint() { return lock.hint ?? (lock.requiresSelection ? 'lost' : undefined); },
         choose(x, y) {
             selectedAt = performance.now();
             lock.choose(x, y, selectedAt);
@@ -3905,8 +3919,9 @@ button.onclick = async () => {
                 searchingSince = time;
             else if (!showingHelp && time - searchingSince > 3200) {
                 showingHelp = true;
-                hint.textContent = ui.targetPolicy === 'locked' ? 'Player lock · Click your face in the preview or press R to search again.' :
-                    'Face the light and look straight ahead. Still searching? Stop camera, choose Manual target in Settings and restart.';
+                hint.textContent = tracking.status === 'ambiguous' ? 'Select your face in the preview or press R to search again.' :
+                    ui.targetPolicy === 'locked' ? 'Player lock · Click your face in the preview or press R to search again.' :
+                        'Face the light and look straight ahead. Still searching? Stop camera, choose Manual target in Settings and restart.';
             }
         }
         if (s) {
@@ -3984,7 +3999,7 @@ function frame(time) {
         if (ui.targetPolicy === 'locked' && tracking.status === 'lost')
             tag('Click your face or press R', 'wait');
         else if (tracking.status === 'ambiguous')
-            tag('Multiple faces · click to select', 'wait');
+            tag('Select your face or press R', 'wait');
         else if (time - lastFace > 700)
             tag('Looking for viewer', 'wait');
         else if (time - lastFace > 180 && tracking.status !== 'tracking')

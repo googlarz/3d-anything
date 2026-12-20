@@ -69,6 +69,8 @@ private struct Viewer {
             guard let selected, runnerUp - best > 0.06 else { return nil }
             index = selected
         } else {
+            // Never replace an expired viewer by ranking a crowd.
+            if last != nil && eligible.count > 1 { return nil }
             eyes = nil
             func score(_ box: CGRect) -> Double {
                 box.width / (1 + 2 * hypot(box.midX - 0.5, box.midY - 0.5))
@@ -193,6 +195,8 @@ if CommandLine.arguments.dropFirst().first == "--self-test" {
     precondition(viewer.select([drift], at: 0.24) == 0)
     precondition(viewer.resolve(nil, box: drift, at: 0.24)?.x == fallback.x)
     precondition(viewer.resolve(nil, box: drift, at: 0.57) == nil)
+    precondition(viewer.select([other, main], at: 1.46) == nil)
+    precondition(viewer.select([main, other], at: 1.48) == nil)
     precondition(viewer.select([other], at: 1.50) == 0)
     precondition(viewer.resolve(nil, box: other, at: 1.50) == nil)
     print("Eye geometry, multi-face continuity, partial visibility, expiry and reacquisition OK")

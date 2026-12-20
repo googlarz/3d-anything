@@ -321,13 +321,16 @@ export class Patch {
     }
   }
 
-  read(gray: Uint8Array, earlySearch=false): Sample | null {
+  read(gray: Uint8Array, earlySearch=false, nearbyOnly=false): Sample | null {
     if (gray.length !== width * height) return null;
     if (!this.initialized) {
       if (!this.capture(gray)) return null;
       this.initialized = true;
       return { x: this.last.x / width, y: this.last.y / height, span: 0.115, yaw: 0 };
     }
+    // A remote search can jump to a similar face in a crowd. Stay local
+    // and discard any pending relocation from before the crossing.
+    if(nearbyOnly && this.pending && Math.hypot(this.pending.x-this.last.x,this.pending.y-this.last.y)>8)this.pending=undefined;
     const prev = this.last;
     let match = { ...prev, score: this.score(gray, prev.x, prev.y, prev.scale, -2) };
     // A contrast-reversed periodic pattern can score almost perfectly one
@@ -352,14 +355,14 @@ export class Patch {
           : this.anchors(gray, pending, true) ?? match;
       }
       // Full-frame searches are only needed after sustained loss.
-      if (match.angle === undefined &&
+      if (!nearbyOnly && match.angle === undefined &&
           (match.score < threshold || !this.visible(gray, match)) && this.searchDue(gray,earlySearch)) {
         match = this.recover(gray, rough) ?? match;
       }
     }
     const distance = Math.hypot(match.x-prev.x, match.y-prev.y);
     const large = distance > 8 || Math.abs(match.scale-prev.scale) > 0.10;
-    if ((large && this.distractors[Math.round(match.y)*width + Math.round(match.x)]) ||
+    if ((nearbyOnly && distance>8) || (large && this.distractors[Math.round(match.y)*width + Math.round(match.x)]) ||
         (match.angle === undefined && (match.score < (large || this.lost >= 3 ? 0.86 : 0.78) ||
         (match.score < 0.95 && !this.visible(gray, match))))) {
       this.pending = undefined;

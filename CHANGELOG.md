@@ -1,3 +1,10 @@
+# 3D Anything 0.3.24
+
+- Keep local tracking near the original viewer when multiple faces are present, avoiding expensive full-frame searches and distant lookalikes.
+- After an unresolved crowd crossing, select your face or press R. Single-viewer automatic recovery remains available.
+- Apple Vision waits for a single eligible face after losing a viewer in a crowd.
+- Synthetic tracking tests cover remote lookalikes and prolonged occlusion. Physical camera verification is pending.
+
 # 3D Anything 0.3.23
 
 - Protect the selected viewer when someone steps in front of them, even if the detector sees only one face. Crossing recovery lasts up to 1.9 seconds from the last match. This uses visual continuity and cannot guarantee identity.

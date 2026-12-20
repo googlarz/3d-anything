@@ -1,6 +1,6 @@
 # 3D Anything integrations
 
-Use Node 22 or newer. From a checkout run `npm ci`, `npm run build:packages` and `npm pack ./dist/packages/dom`. Install the resulting local archive in your project with `npm install ./3d-anything-dom-0.3.23.tgz`. Repeat for react, r3f or depth. The scoped names below are local packages. No npm registry publication is required. Alternatively, run `npm pack` at the root and install that archive for all four entry points. Replace `@3d-anything/dom` with `3d-anything/dom`, and similarly for the others.
+Use Node 22 or newer. From a checkout run `npm ci`, `npm run build:packages` and `npm pack ./dist/packages/dom`. Install the resulting local archive in your project with `npm install ./3d-anything-dom-0.3.24.tgz`. Repeat for react, r3f or depth. The scoped names below are local packages. No npm registry publication is required. Alternatively, run `npm pack` at the root and install that archive for all four entry points. Replace `@3d-anything/dom` with `3d-anything/dom`, and similarly for the others.
 
 Run in a browser on HTTPS or localhost. Allow blob workers. Call start from a click and handle camera denial. Pointer movement works without permission. The examples use one viewer and unscaled, screen-aligned coordinates. Release each view on unmount.
 
@@ -153,3 +153,5 @@ In standalone Player lock, a click constrains the region until a successful live
 After `await view.start()`, call `view.selectTarget(x, y)` on a controller returned by `spatialize`. Use normalized coordinates in the original video (top left is 0,0). For a mirrored preview use `1 - x` after accounting for any crop or letterboxing.
 
 The call returns true when local face tracking accepts the region. Wait for `view.ready` before assuming calibration has finished. Selecting resets pose, calibration and session diagnostics without reopening the camera. It returns false while stopped or in manual or MediaPipe mode. Invalid coordinates throw RangeError. Use `targetPolicy: 'locked'` to prevent automatic handoff after loss.
+
+When local tracking has seen multiple faces, it suspends distant template searches during the crossing. If the template expires in that situation, Auto and Face lock report `ambiguous` and pause until `selectTarget(x,y)` or `reacquire()`. In the demo, select your face or press R. Ordinary single-viewer loss still allows automatic recovery. Apple Vision waits for a single eligible face after a previous selection expires in a crowd.
