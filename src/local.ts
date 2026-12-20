@@ -343,6 +343,23 @@ export class Patch {
       this.lost++;
       return null;
     }
+    // Every search window needs variance >= 9. A full image spanning
+    // fewer than six grey levels cannot meet that bound, even elsewhere.
+    // Only check after local contrast fails, and exit on the first edge.
+    if(match.score===-2){
+      let lo=255,hi=0;
+      for(let i=0;i<gray.length && hi-lo<6;i++){
+        lo=Math.min(lo,gray[i]);hi=Math.max(hi,gray[i]);
+      }
+      if(hi-lo<6){
+        this.pending=undefined;
+        this.lost++;
+        this.lastSweep=-1;
+        this.quietFrame=true;
+        this.lostPreview?.fill(lo);
+        return null;
+      }
+    }
     if (match.score < 0.99999) {
       const rough = this.search(gray, prev, 8, 1, prev.scale);
       match = this.refine(gray, rough);

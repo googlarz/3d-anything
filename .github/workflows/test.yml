@@ -53,7 +53,7 @@ jobs:
         uses: actions/deploy-pages@v4
   release:
     needs: [verify, publish]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release 3D Anything 0.3.25')
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release 3D Anything 0.3.26')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -67,15 +67,15 @@ jobs:
       - run: |
           npm ci
           npm run build:packages
-          test "$(node -p "require('./package.json').version")" = 0.3.25
+          test "$(node -p "require('./package.json').version")" = 0.3.26
           git diff --exit-code 3D-Anything.html
           mkdir artifacts
           for package in . ./dist/packages/*; do
             npm pack "$package" --pack-destination artifacts
           done
           test "$(ls artifacts/*.tgz | wc -l)" -eq 5
-      - name: Publish verified 0.3.25 artifacts
+      - name: Publish verified 0.3.26 artifacts
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v0.3.25 --target "$GITHUB_SHA" --title "3D Anything 0.3.25" --notes-file CHANGELOG.md 3D-Anything.html artifacts/*.tgz
+          gh release create v0.3.26 --target "$GITHUB_SHA" --title "3D Anything 0.3.26" --notes-file CHANGELOG.md 3D-Anything.html artifacts/*.tgz

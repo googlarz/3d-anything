@@ -144,8 +144,14 @@ export class FaceLock {
       else runnerUp=Math.min(runnerUp,score);
     }
     this.tied=!!best&&runnerUp-cost<.032;
-    if(!best || this.tied){this.pending=undefined;return}
+    if(!best){this.pending=undefined;return}
     const near=prev && this.distance(prev,best)<Math.max(.026,prev.size*.24);
+    // A tie cannot seed or replace a target. It can corroborate an
+    // uninterrupted high-quality match at the existing position.
+    if(this.tied && !(this.patch && near && this.misses===0 && this.patch.quality>=.9)){
+      this.pending=undefined;
+      return;
+    }
     if(this.patch && near && this.misses===0){
       this.lastDetection=time;
       this.pending=undefined;

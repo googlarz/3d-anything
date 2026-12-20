@@ -213,3 +213,15 @@ test('3 Hz camera confirms a sustained position change but ignores one spike',()
   for(let i=9;i<=15;i++)m.push(moved,i*335);
   assert.ok(m.read(15*335).x>.08);
 });
+
+test('return after loss eases the first correction from delivery time',()=>{
+  for(const delay of [0,150,220])for(const direction of [-1,1]){
+    const m=new Motion(1,true);
+    for(let i=0;i<=30;i++)m.push(face,i*33,i*33+delay);
+    m.push(null,1100,1100+delay);
+    m.push({...face,x:.5-.1*direction},1550,1550+delay);
+    const first=m.read(1550+delay).x*direction;
+    assert.ok(first>0&&first<=.0121,String(first));
+    assert.ok(m.read(1590+delay).x*direction>.020);
+  }
+});

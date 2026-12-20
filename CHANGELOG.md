@@ -1,3 +1,10 @@
+# 3D Anything 0.3.26
+
+- Keep a strong, uninterrupted local match when overlapping detector boxes tie near the current viewer. Tied boxes still cannot select a new target.
+- Ease the first lateral correction after an interruption from delivery time. Regular slow video retains its existing timing.
+- Skip unproductive searches on frames with insufficient contrast across the entire tracking image. Resume matching when texture returns.
+- Synthetic checks cover overlapping boxes, delayed delivery and displaced returns. Physical camera verification is pending.
+
 # 3D Anything 0.3.25
 
 - Recover a tilted viewer after an occlusion in a crowd using four local template regions and a second confirmation frame. Keep the existing eight-pixel crowd radius on the 160 by 90 tracking image.

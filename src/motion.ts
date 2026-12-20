@@ -238,11 +238,14 @@ export class Motion {
     }
     // Present larger low-rate steps progressively from delivery time.
     // The full 42 mm step settles in 125 ms, before the next slow sample.
-    this.glide=regularSlow?{
+    // Ease the first correction after an interruption too. Preserve
+    // the existing speed limit and finish the 21 mm step within 38 ms.
+    const reentry=this.continuous && gap>160 && (gap>interval || gap>maxCaptureInterval);
+    this.glide=regularSlow||reentry?{
       // Keep a fifth of short, unconfirmed corrections immediate so a
       // reversal is not delayed as much as an extended travel step.
-      x:(slowX?1:.8)*(this.eye.x-prior.x),
-      y:(slowY?1:.8)*(this.eye.y-prior.y),
+      x:(slowX||reentry?1:.8)*(this.eye.x-prior.x),
+      y:(slowY||reentry?1:.8)*(this.eye.y-prior.y),
       at:arrivalMs>=nowMs&&arrivalMs-nowMs<=220?arrivalMs:nowMs
     }:undefined;
     this.seen = nowMs;

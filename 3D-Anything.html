@@ -152,7 +152,7 @@ body:is(:fullscreen,.focus) #leave{display:flex}
   <button id="tour" aria-pressed="false">Play all scenes</button>
   <button id="clear" hidden>Remove model</button>
 </section>
-<footer><span id="hint" role="status">Move your pointer or drag to explore. Scroll to move closer.</span><span>v0.3.25</span></footer>
+<footer><span id="hint" role="status">Move your pointer or drag to explore. Scroll to move closer.</span><span>v0.3.26</span></footer>
 </main><script>(()=>{const modules={"./render.js":function(exports,require){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -1277,11 +1277,14 @@ class Motion {
         }
         // Present larger low-rate steps progressively from delivery time.
         // The full 42 mm step settles in 125 ms, before the next slow sample.
-        this.glide = regularSlow ? {
+        // Ease the first correction after an interruption too. Preserve
+        // the existing speed limit and finish the 21 mm step within 38 ms.
+        const reentry = this.continuous && gap > 160 && (gap > interval || gap > exports.maxCaptureInterval);
+        this.glide = regularSlow || reentry ? {
             // Keep a fifth of short, unconfirmed corrections immediate so a
             // reversal is not delayed as much as an extended travel step.
-            x: (slowX ? 1 : .8) * (this.eye.x - prior.x),
-            y: (slowY ? 1 : .8) * (this.eye.y - prior.y),
+            x: (slowX || reentry ? 1 : .8) * (this.eye.x - prior.x),
+            y: (slowY || reentry ? 1 : .8) * (this.eye.y - prior.y),
             at: arrivalMs >= nowMs && arrivalMs - nowMs <= 220 ? arrivalMs : nowMs
         } : undefined;
         this.seen = nowMs;
@@ -2394,6 +2397,24 @@ class Patch {
             this.lost++;
             return null;
         }
+        // Every search window needs variance >= 9. A full image spanning
+        // fewer than six grey levels cannot meet that bound, even elsewhere.
+        // Only check after local contrast fails, and exit on the first edge.
+        if (match.score === -2) {
+            let lo = 255, hi = 0;
+            for (let i = 0; i < gray.length && hi - lo < 6; i++) {
+                lo = Math.min(lo, gray[i]);
+                hi = Math.max(hi, gray[i]);
+            }
+            if (hi - lo < 6) {
+                this.pending = undefined;
+                this.lost++;
+                this.lastSweep = -1;
+                this.quietFrame = true;
+                this.lostPreview?.fill(lo);
+                return null;
+            }
+        }
         if (match.score < 0.99999) {
             const rough = this.search(gray, prev, 8, 1, prev.scale);
             match = this.refine(gray, rough);
@@ -3115,11 +3136,17 @@ class FaceLock {
                 runnerUp = Math.min(runnerUp, score);
         }
         this.tied = !!best && runnerUp - cost < .032;
-        if (!best || this.tied) {
+        if (!best) {
             this.pending = undefined;
             return;
         }
         const near = prev && this.distance(prev, best) < Math.max(.026, prev.size * .24);
+        // A tie cannot seed or replace a target. It can corroborate an
+        // uninterrupted high-quality match at the existing position.
+        if (this.tied && !(this.patch && near && this.misses === 0 && this.patch.quality >= .9)) {
+            this.pending = undefined;
+            return;
+        }
         if (this.patch && near && this.misses === 0) {
             this.lastDetection = time;
             this.pending = undefined;

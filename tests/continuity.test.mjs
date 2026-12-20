@@ -597,3 +597,20 @@ test('Auto waits for selection after crowd loss instead of bouncing to the survi
   lock.observe([rival],4010,frame(120));lock.observe([rival],4060,frame(120));
   assert.ok(lock.read(frame(120),4070));
 });
+
+test('overlapping detector boxes cannot evict a continuously matched viewer',()=>{
+  const g=frame(),pair=[{...box,x:.48},{...box,x:.52}];
+  for(const policy of ['locked','sticky']){
+    const lock=new FaceLock(policy);
+    lock.observe([box],0,g);lock.observe([box],50,g);
+    const original=lock.read(g,100);
+    assert.ok(original);
+    for(let i=1;i<=180;i++){
+      const t=100+i*33;
+      if(i%10===0)lock.observe(pair.reverse(),t-1,g);
+      assert.deepEqual(lock.read(g,t),original,'lost at '+t);
+    }
+    assert.equal(lock.read(new Uint8Array(g.length),8000),null);
+    assert.ok(lock.requiresSelection);
+  }
+});

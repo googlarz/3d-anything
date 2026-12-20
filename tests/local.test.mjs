@@ -295,3 +295,15 @@ test('moderate lateral jumps need only two good frames and never bypass crowd pr
   }
   assert.equal(hits,6);
 });
+
+test('uniform occlusions skip global searches without delaying a displaced return',()=>{
+  const p=new Patch(),g=portrait();
+  p.read(g);
+  let sweeps=0;
+  const recover=p.recover.bind(p);
+  p.recover=(...args)=>{sweeps++;return recover(...args)};
+  for(let i=0;i<30;i++)assert.equal(p.read(new Uint8Array(14400).fill(i*7)),null);
+  assert.equal(sweeps,0);
+  assert.equal(p.read(portrait(28,0)),null);
+  check(p.read(portrait(29,0)),29,0);
+});
