@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { FaceLock } from '../dist/fusion.js';
 import { Patch } from '../dist/local.js';
 
 // A deterministic continuous image sampled at arbitrary translations and sizes.
@@ -178,4 +179,33 @@ test('after a quiet occlusion the returning pattern triggers early search and st
   for(let i=0;i<9;i++)assert.equal(p.read(blank),null);
   assert.equal(p.read(portrait(28,0)),null);
   check(p.read(portrait(29,0)),29,0);
+});
+
+test('a displaced return after one missed frame can confirm before the 5 Hz lock expires',()=>{
+  const initial=portrait(),blank=new Uint8Array(160*90).fill(50);
+  for(const dx of [-36,28,40]){
+    const lock=new FaceLock('locked'),box={x:.5,y:47/90,size:.2};
+    lock.observe([box],0,initial);
+    lock.observe([box],200,initial);
+    const start=lock.read(initial,400);
+    assert.ok(start);
+    assert.equal(lock.read(blank,600),null);
+    assert.equal(lock.read(portrait(dx,0),800),null,'no unconfirmed jump');
+    const sample=lock.read(portrait(dx+1,0),1000);
+    assert.ok(sample,'return at '+dx);
+    assert.ok(Math.abs((sample.x-start.x)*160-dx-1)<.35);
+  }
+});
+
+test('a changing blank occluder cannot delay a displaced return at 6 Hz',()=>{
+  const lock=new FaceLock('locked'),box={x:.5,y:47/90,size:.2};
+  const initial=portrait(),blank=new Uint8Array(160*90);
+  lock.observe([box],0,initial);
+  lock.observe([box],167,initial);
+  assert.ok(lock.read(initial,334));
+  assert.equal(lock.read(blank,501),null);
+  assert.equal(lock.read(blank.fill(90),668),null);
+  assert.equal(lock.read(portrait(28,0),835),null);
+  const sample=lock.read(portrait(29,0),1002);
+  assert.ok(sample&&Math.abs(sample.x*160-109)<.35);
 });

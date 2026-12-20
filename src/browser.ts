@@ -87,6 +87,13 @@ export async function startBrowser(
     freshness=undefined;
     if(stopped||!state||state.lastSeenMs===null)return;
     const now=performance.now(),loss=state.lastSeenMs+701;
+    // A live crossing can outlast the pose hold. Keep the ambiguity hint
+    // without extending lastSeenMs or masking a stalled video source.
+    const crossing=face?.crossingDeadline;
+    if(crossing!==undefined && now<=crossing && now<silenceDeadline){
+      scheduleFreshness(Math.min(silenceDeadline,crossing+1));
+      return;
+    }
     // A delivered frame with no match cannot extend the last valid pose.
     if(now>=silenceDeadline||now>=loss)state.frame(false,now);
     if(!stopped&&state.lastSeenMs!==null&&now<loss){

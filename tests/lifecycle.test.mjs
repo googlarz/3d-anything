@@ -382,6 +382,7 @@ for(const delay of [0,150,220])test('4 Hz delivery with '+delay+' ms delay disti
 // Exercise the browser, worker protocol and real patch matcher together.
 // Only the video source, clock and detector boxes are synthetic.
 async function playerRig(t){
+  let covered=false;
   const {start,ui,video,replace,frames,samples,errors}=fixture(t);
   const events=new EventTarget(),jobs=[],workers=[];
   let now=100;
@@ -392,6 +393,7 @@ async function playerRig(t){
   replace('document',{createElement(){
     const canvas={getContext:()=>({drawImage(){},getImageData(){
       const data=new Uint8ClampedArray(canvas.width*canvas.height*4);
+      if(covered)return {data};
       for(let i=0;i<data.length/4;i++){
         const x=i%canvas.width,y=Math.floor(i/canvas.width);
         data[4*i]=data[4*i+1]=data[4*i+2]=128+68*Math.sin(x*.49+y*.22)+44*Math.cos(x*.17-y*.82);
@@ -412,6 +414,7 @@ async function playerRig(t){
   const session=start(camera());
   await session.pending;
   return {ui,state,workers,jobs,samples,errors,session,
+    cover(value){covered=value},
     rotate(){
       [video.videoWidth,video.videoHeight]=[video.videoHeight,video.videoWidth];
       events.dispatchEvent(new Event('resize'));
@@ -666,4 +669,39 @@ test('repeated target changes drain a single outstanding job and keep the latest
   assert.equal(r.state.status,'tracking');
   assert.ok(Math.abs(r.samples.at(-1).x-.5)<.01);
   assert.equal(r.workers.length,1);
+});
+
+for(const outcome of ['stall','return','expiry'])test('live crossing stays ambiguous until '+outcome,async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const r=await playerRig(t);
+  const advance=ms=>{r.advance(ms);t.mock.timers.tick(ms)};
+  const tick=ms=>{advance(ms);r.frame(0);r.jobs.shift()?.(.5,.8)};
+  tick(100);tick(100);tick(100);
+  assert.equal(r.state.status,'tracking');
+  const seen=r.state.lastSeenMs;
+  r.cover(true);
+  for(let i=0;i<7;i++)tick(100);
+  assert.equal(r.state.status,'ambiguous');
+  advance(1);
+  assert.equal(r.state.status,'ambiguous');
+  assert.equal(r.state.lastSeenMs,seen);
+  assert.equal(r.state.confidence,null);
+  if(outcome==='expiry'){
+    tick(99);
+    for(let i=0;i<11;i++)tick(100);
+    assert.equal(r.state.status,'ambiguous');
+    advance(1);
+    assert.equal(r.state.status,'lost');
+    tick(99);
+    assert.equal(r.state.status,'lost');
+    assert.equal(r.jobs.length,0);
+  }else if(outcome==='stall'){
+    advance(179);
+    assert.equal(r.state.status,'lost');
+  }else{
+    tick(99);
+    r.cover(false);
+    tick(100);
+    assert.equal(r.state.status,'tracking');
+  }
 });

@@ -9,6 +9,7 @@ const clamp=(v:number,lo:number,hi:number)=>Math.max(lo,Math.min(hi,v));
 
 // Low-rate face detections seed and validate a high-rate image tracker.
 // A face box is never mapped directly onto a displayed pose during follow.
+const crossingWindowMs=1900;
 export type TargetPolicy='sticky'|'locked';
 export class FaceLock {
   constructor(private readonly policy:TargetPolicy='sticky'){}
@@ -41,9 +42,13 @@ export class FaceLock {
   private misses=0;
   private period=1000/30;
   get quality(){return this.patch?.quality??null}
+  get crossingDeadline(){
+    if(this.patch && this.misses>0 && this.crossing)return this.lastGood+crossingWindowMs;
+    return undefined;
+  }
   get hint(){
     if(this.requiresSelection)return undefined;
-    if(this.ambiguous||this.tied)return 'ambiguous' as const;
+    if(this.ambiguous||this.tied||this.crossingDeadline!==undefined)return 'ambiguous' as const;
     if(this.pending)return 'confirming' as const;
     return undefined;
   }
@@ -54,6 +59,9 @@ export class FaceLock {
   private lastDetection=-Infinity;
   private lastChecked=-Infinity;
   private severalAt=-Infinity;
+  // Measure crowd recency at the last live match. A merged detector box
+  // during occlusion must not shorten the crossing window mid-recovery.
+  private get crossing(){return this.lastGood-this.severalAt<=crossingWindowMs}
   private ambiguous=false;
   private tied=false;
   private choice?:{x:number;y:number;at:number};
@@ -95,11 +103,19 @@ export class FaceLock {
       this.anchorFrame=undefined;
     }
     if(boxes.length)this.lastCandidate=time;
-    if(boxes.length>1)this.severalAt=time;
+    // A foreground viewer can fully cover the target between two scans.
+    // Reuse the acquisition geometry gates only after a live patch miss.
+    const single=boxes.length===1?boxes[0]:undefined;
+    const displaced=single && this.patch && this.misses>0 && this.box &&
+      time>this.lastGood && time-this.lastGood<=700 &&
+      single.size>.065 && single.size<.7 && single.x>.04 && single.x<.96 &&
+      single.y>.05 && single.y<.95 &&
+      (this.distance(single,this.box)>this.box.size*.78 || single.size>this.box.size*1.6);
+    if(boxes.length>1 || displaced)this.severalAt=time;
     // During a crossing, a bounding box alone cannot tell which person
     // emerged on which side. Keep matching the original image instead of
     // immediately creating a new template from the foreground face.
-    if(this.patch && this.misses>0 && time-this.severalAt<1900){
+    if(this.patch && this.misses>0 && this.crossing){
       this.pending=undefined;
       this.ambiguous=true;
       return;
@@ -173,13 +189,14 @@ export class FaceLock {
     // the original template longer during crossings to avoid a handoff.
     const gap=time-this.lastGood;
     // Only a live match renews the grace period, never another bystander.
-    const grace=time-this.severalAt<=1900?1900:700;
+    const grace=this.crossing?crossingWindowMs:700;
     if(time-Math.max(this.lastGood,this.lockedAt)>grace){
       this.patch=undefined;
       this.ambiguous=false;
       return null;
     }
-    const sample=this.patch.read(gray);
+    // Reserve the extra relocation sweep for long gaps on slow streams.
+    const sample=this.patch.read(gray,!anchor && gap>=300);
     if(!sample){
       // A detector snapshot alone is not a validated player. Retry at
       // search cadence without losing an explicit selection.
@@ -323,6 +340,7 @@ export function cameraReader(emit:(value:Sample|null)=>void,notify:(message:stri
       busy=false;capturedAt=-Infinity;snapshot.fill(0);
     },
     get quality(){return lock.quality},
+    get crossingDeadline(){return lock.crossingDeadline},
     get hint(){return lock.requiresSelection?'lost' as const:lock.hint},
     choose(x:number,y:number){
       selectedAt=performance.now();

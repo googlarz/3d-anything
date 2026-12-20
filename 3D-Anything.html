@@ -1535,6 +1535,13 @@ async function startBrowser(onSample, onError, signal, assets = defaults, ui) {
         if (stopped || !state || state.lastSeenMs === null)
             return;
         const now = performance.now(), loss = state.lastSeenMs + 701;
+        // A live crossing can outlast the pose hold. Keep the ambiguity hint
+        // without extending lastSeenMs or masking a stalled video source.
+        const crossing = face?.crossingDeadline;
+        if (crossing !== undefined && now <= crossing && now < silenceDeadline) {
+            scheduleFreshness(Math.min(silenceDeadline, crossing + 1));
+            return;
+        }
         // A delivered frame with no match cannot extend the last valid pose.
         if (now >= silenceDeadline || now >= loss)
             state.frame(false, now);
@@ -2061,7 +2068,7 @@ class Patch {
     quietFrame = false;
     // Sample a coarse thumbnail only while tracking is lost. A visible change
     // can trigger the next search early. It never counts as a face match.
-    searchDue(gray) {
+    searchDue(gray, earlySearch) {
         if (!this.lostPreview)
             this.lostPreview = new Uint8Array(width * height / 16);
         let changed = 0, i = 0;
@@ -2078,6 +2085,11 @@ class Patch {
         // Skip repeated full-image sweeps on unchanged occluders. A returning
         // target still triggers the immediate search below.
         const interval = this.quietFrame && this.lastSweep >= 0 ? 12 : 3;
+        // At 5 Hz the second miss is the last chance to get a candidate
+        // confirmed within 700 ms. Keep the third-frame sweep on schedule if
+        // this change was only the occluder moving.
+        if (earlySearch && this.lost === 1 && !this.quietFrame && !this.pending)
+            return true;
         if (age >= interval || (age >= 1 && this.lost >= 2 && returned && !this.pending)) {
             this.lastSweep = this.lost;
             return true;
@@ -2356,7 +2368,7 @@ class Patch {
             }
         }
     }
-    read(gray) {
+    read(gray, earlySearch = false) {
         if (gray.length !== width * height)
             return null;
         if (!this.initialized) {
@@ -2391,7 +2403,7 @@ class Patch {
             }
             // Full-frame searches are only needed after sustained loss.
             if (match.angle === undefined &&
-                (match.score < threshold || !this.visible(gray, match)) && this.searchDue(gray)) {
+                (match.score < threshold || !this.visible(gray, match)) && this.searchDue(gray, earlySearch)) {
                 match = this.recover(gray, rough) ?? match;
             }
         }
@@ -2913,6 +2925,9 @@ const local_js_1 = require("./local.js");
 const motion_js_1 = require("./motion.js");
 const worker_data_js_1 = require("./worker-data.js");
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+// Low-rate face detections seed and validate a high-rate image tracker.
+// A face box is never mapped directly onto a displayed pose during follow.
+const crossingWindowMs = 1900;
 class FaceLock {
     policy;
     constructor(policy = 'sticky') {
@@ -2949,10 +2964,15 @@ class FaceLock {
     misses = 0;
     period = 1000 / 30;
     get quality() { return this.patch?.quality ?? null; }
+    get crossingDeadline() {
+        if (this.patch && this.misses > 0 && this.crossing)
+            return this.lastGood + crossingWindowMs;
+        return undefined;
+    }
     get hint() {
         if (this.requiresSelection)
             return undefined;
-        if (this.ambiguous || this.tied)
+        if (this.ambiguous || this.tied || this.crossingDeadline !== undefined)
             return 'ambiguous';
         if (this.pending)
             return 'confirming';
@@ -2965,6 +2985,9 @@ class FaceLock {
     lastDetection = -Infinity;
     lastChecked = -Infinity;
     severalAt = -Infinity;
+    // Measure crowd recency at the last live match. A merged detector box
+    // during occlusion must not shorten the crossing window mid-recovery.
+    get crossing() { return this.lastGood - this.severalAt <= crossingWindowMs; }
     ambiguous = false;
     tied = false;
     choice;
@@ -3006,12 +3029,20 @@ class FaceLock {
         }
         if (boxes.length)
             this.lastCandidate = time;
-        if (boxes.length > 1)
+        // A foreground viewer can fully cover the target between two scans.
+        // Reuse the acquisition geometry gates only after a live patch miss.
+        const single = boxes.length === 1 ? boxes[0] : undefined;
+        const displaced = single && this.patch && this.misses > 0 && this.box &&
+            time > this.lastGood && time - this.lastGood <= 700 &&
+            single.size > .065 && single.size < .7 && single.x > .04 && single.x < .96 &&
+            single.y > .05 && single.y < .95 &&
+            (this.distance(single, this.box) > this.box.size * .78 || single.size > this.box.size * 1.6);
+        if (boxes.length > 1 || displaced)
             this.severalAt = time;
         // During a crossing, a bounding box alone cannot tell which person
         // emerged on which side. Keep matching the original image instead of
         // immediately creating a new template from the foreground face.
-        if (this.patch && this.misses > 0 && time - this.severalAt < 1900) {
+        if (this.patch && this.misses > 0 && this.crossing) {
             this.pending = undefined;
             this.ambiguous = true;
             return;
@@ -3102,13 +3133,14 @@ class FaceLock {
         // the original template longer during crossings to avoid a handoff.
         const gap = time - this.lastGood;
         // Only a live match renews the grace period, never another bystander.
-        const grace = time - this.severalAt <= 1900 ? 1900 : 700;
+        const grace = this.crossing ? crossingWindowMs : 700;
         if (time - Math.max(this.lastGood, this.lockedAt) > grace) {
             this.patch = undefined;
             this.ambiguous = false;
             return null;
         }
-        const sample = this.patch.read(gray);
+        // Reserve the extra relocation sweep for long gaps on slow streams.
+        const sample = this.patch.read(gray, !anchor && gap >= 300);
         if (!sample) {
             // A detector snapshot alone is not a validated player. Retry at
             // search cadence without losing an explicit selection.
@@ -3292,6 +3324,7 @@ function cameraReader(emit, notify, onFailure, policy = 'sticky', initialAspect 
             snapshot.fill(0);
         },
         get quality() { return lock.quality; },
+        get crossingDeadline() { return lock.crossingDeadline; },
         get hint() { return lock.requiresSelection ? 'lost' : lock.hint; },
         choose(x, y) {
             selectedAt = performance.now();

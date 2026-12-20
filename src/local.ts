@@ -64,7 +64,7 @@ export class Patch {
 
   // Sample a coarse thumbnail only while tracking is lost. A visible change
   // can trigger the next search early. It never counts as a face match.
-  private searchDue(gray:Uint8Array){
+  private searchDue(gray:Uint8Array,earlySearch:boolean){
     if(!this.lostPreview)this.lostPreview=new Uint8Array(width*height/16);
     let changed=0,i=0;
     for(let y=0;y<height-2;y+=4)for(let x=0;x<width;x+=4){
@@ -78,6 +78,10 @@ export class Patch {
     // Skip repeated full-image sweeps on unchanged occluders. A returning
     // target still triggers the immediate search below.
     const interval=this.quietFrame&&this.lastSweep>=0?12:3;
+    // At 5 Hz the second miss is the last chance to get a candidate
+    // confirmed within 700 ms. Keep the third-frame sweep on schedule if
+    // this change was only the occluder moving.
+    if(earlySearch && this.lost===1 && !this.quietFrame && !this.pending)return true;
     if(age>=interval || (age>=1 && this.lost>=2 && returned && !this.pending)){
       this.lastSweep=this.lost;
       return true;
@@ -317,7 +321,7 @@ export class Patch {
     }
   }
 
-  read(gray: Uint8Array): Sample | null {
+  read(gray: Uint8Array, earlySearch=false): Sample | null {
     if (gray.length !== width * height) return null;
     if (!this.initialized) {
       if (!this.capture(gray)) return null;
@@ -349,7 +353,7 @@ export class Patch {
       }
       // Full-frame searches are only needed after sustained loss.
       if (match.angle === undefined &&
-          (match.score < threshold || !this.visible(gray, match)) && this.searchDue(gray)) {
+          (match.score < threshold || !this.visible(gray, match)) && this.searchDue(gray,earlySearch)) {
         match = this.recover(gray, rough) ?? match;
       }
     }

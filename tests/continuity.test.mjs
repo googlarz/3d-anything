@@ -514,3 +514,54 @@ test('regular 4 Hz video has long intervals but no missing runs',()=>{
   for(const [i,valid] of [false,false,true,false].entries())metrics.sample(30250+i*250,valid);
   assert.equal(metrics.missingRuns,2);
 });
+
+test('crossing grace runs from the last visual match, even after the second box disappears',()=>{
+  const g=frame(),other=Uint8Array.from(g,v=>255-v);
+  for(const policy of ['sticky','locked'])for(const gap of [1100,1500,1900,1901]){
+    const lock=new FaceLock(policy);
+    lock.choose(.5,.5,0);
+    lock.observe([box],0,g);
+    lock.observe([box],50,g);
+    const original=lock.read(g,100);
+    assert.ok(original);
+    lock.observe([box,{...box,x:.8}],150,g);
+    for(let t=200;t<=1100;t+=100)assert.deepEqual(lock.read(g,t),original);
+    for(let dt=100;dt<gap;dt+=100){
+      assert.equal(lock.read(other,1100+dt),null,'no handoff');
+      lock.observe([box],1100+dt,other);
+    }
+    assert.deepEqual(lock.read(g,1100+gap),gap<=1900?original:null,policy+' '+gap);
+    assert.equal(lock.requiresSelection,policy==='locked'&&gap>1900);
+  }
+});
+
+test('a crowd long before loss does not extend an ordinary single-viewer lock',()=>{
+  const lock=new FaceLock('locked'),g=frame();
+  lock.observe([box],0,g);
+  lock.observe([box,{...box,x:.8}],50,g);
+  for(let t=100;t<=2400;t+=100){
+    assert.ok(lock.read(g,t));
+    if(t%400===0)lock.observe([box],t,g);
+  }
+  assert.equal(lock.read(g,3101),null);
+  assert.ok(lock.requiresSelection);
+});
+
+test('one sudden foreground face cannot take over while hiding the original viewer',()=>{
+  const g=frame(),other=Uint8Array.from(g,v=>255-v);
+  for(const policy of ['sticky','locked'])for(const x of [.5,.78]){
+    const lock=new FaceLock(policy);
+    lock.observe([box],0,g);
+    lock.observe([box],50,g);
+    const original=lock.read(g,100);
+    assert.ok(original);
+    // The entrant hides the viewer before the next detector sweep.
+    for(let t=200;t<=1300;t+=100){
+      assert.equal(lock.read(other,t),null,'handoff at '+t);
+      lock.observe([{...box,x,size:x===.5?.32:.16}],t,other);
+      assert.equal(lock.hint,'ambiguous');
+    }
+    assert.deepEqual(lock.read(g,1400),original);
+    assert.equal(lock.hint,undefined);
+  }
+});
