@@ -369,3 +369,28 @@ test('unrelated texture at the same coordinates cannot reseed the active patch',
   }
   assert.ok(lock.read(a,410));
 });
+
+test('locked click survives timeout and a failed seed until live confirmation',()=>{
+  const lock=new FaceLock('locked'),g=frame(),other=frame(128);
+  const wrong={...box,x:.8},blank=new Uint8Array(g.length);
+  lock.choose(.5,.5,0);
+  for(const time of [3100,3200])lock.observe([wrong],time,other);
+  assert.equal(lock.read(other,3210),null);
+  for(const time of [3300,3400])lock.observe([box],time,blank);
+  assert.equal(lock.read(blank,3410),null);
+  for(const time of [3500,3600])lock.observe([wrong],time,other);
+  assert.equal(lock.read(other,3610),null);
+  for(const time of [3700,3800])lock.observe([box],time,g);
+  assert.ok(lock.read(g,3810));
+});
+
+test('4 Hz jumps need a second consistent frame and expire after a stall',()=>{
+  const m=new Motion(9/16,true),jump={...base,x:.3};
+  for(let i=0;i<8;i++)m.push(base,i*250);
+  m.push(jump,2000);
+  assert.equal(m.read(2000).x,0);
+  m.push(jump,3000);
+  assert.equal(m.read(3000).x,0);
+  m.push(jump,3250);
+  assert.ok(m.read(3250).x>0);
+});

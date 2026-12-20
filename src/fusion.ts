@@ -92,7 +92,7 @@ export class FaceLock {
       this.ambiguous=true;
       return;
     }
-    if(this.choice && time-this.choice.at>3000)this.choice=undefined;
+    if(this.policy==='sticky' && this.choice && time-this.choice.at>3000)this.choice=undefined;
     const prev=this.box;
     let best:Box|undefined, cost=Infinity,runnerUp=Infinity;
     for(const box of boxes){
@@ -131,7 +131,6 @@ export class FaceLock {
     }
     this.pending=undefined;
     this.lastDetection=time;
-    this.choice=undefined;
     this.anchor=best;
     this.anchorFrame=frame?.slice();
   }
@@ -191,6 +190,7 @@ export class FaceLock {
     }
     if(!this.misses&&gap>0&&gap<=200&&!anchor)this.period+=.2*(gap-this.period);
     this.misses=0;
+    this.choice=undefined;
     this.acquired=true;
     this.box=box;
     this.lastGood=time;

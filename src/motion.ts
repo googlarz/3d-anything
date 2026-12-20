@@ -33,6 +33,7 @@ export class Motion {
   private eye = home;
 
   private period=1000/30;
+  private sampleInterval=0;
   private speed={x:0,y:0};
   private candidate?: {x:number;y:number;span:number;at:number};
   private lastRaw?: {x:number;y:number;span:number};
@@ -69,6 +70,7 @@ export class Motion {
     this.calibrationMisses=this.calibrationHits=0;
     this.eye = home;
     this.period=1000/30;
+    this.sampleInterval=0;
     this.speed={x:0,y:0};
     this.candidate=this.lastRaw=undefined;
     this.recovery=0;
@@ -76,6 +78,9 @@ export class Motion {
 
   push(sample: Sample | null, nowMs: number): void {
     if (!Number.isFinite(nowMs) || nowMs <= this.latest) return;
+    const interval=nowMs-this.latest;
+    const priorInterval=this.sampleInterval;
+    if(interval<=275)this.sampleInterval=interval;
     this.latest = nowMs;
     if (!sample || !(sample.x >= 0 && sample.x <= 1 && sample.y >= 0 && sample.y <= 1 &&
         sample.span >= 0.025 && sample.span <= 0.6 && Math.abs(sample.yaw) <= 0.85)) {
@@ -146,7 +151,9 @@ export class Motion {
       const jump=Math.hypot(x-last.x,y-last.y);
       if(jump>Math.min(.070,.024+.0011*gap)||Math.abs(span/last.span-1)>.14){
         const c=this.candidate;
-        if(!c||nowMs-c.at>200||Math.hypot(c.x-x,c.y-y)>.042||Math.abs(c.span/span-1)>.12){
+        // Accommodate low-rate input without accepting an unbounded stale jump.
+        const windowMs=clamp(priorInterval*1.25,200,300);
+        if(!c||nowMs-c.at>windowMs||Math.hypot(c.x-x,c.y-y)>.042||Math.abs(c.span/span-1)>.12){
           this.candidate={x,y,span,at:nowMs};
           return;
         }
