@@ -134,21 +134,23 @@ export async function startBrowser(
     local=undefined;
     clearTimeout(freshness);
     freshness=undefined;
-    state?.begin(ui?.faceLock?'face':'manual',restart);
-    if(stopped)return;
     if(ui?.faceLock){
       try{face=cameraReader(emit,ui.notify,fallback,ui.targetPolicy,aspect||9/16)}
       catch(error){fallback(error);return}
-      if(stopped)face.close();
-      else ui.choose=(x,y)=>{
+      if(stopped){face.close();return}
+      ui.choose=(x,y)=>{
         if(stopped||!face)return;
         face.choose(x,y);
         clearTimeout(freshness);
         freshness=undefined;
         state?.begin('face',restart);
       };
+      // Hosts may select a region synchronously on the first search event.
+      state?.begin('face',restart);
       return;
     }
+    state?.begin('manual',restart);
+    if(stopped)return;
     local = localReader();
     warmup = performance.now() + 1200;
     ui?.notify('Manual target · Center your face inside the guide and hold still. Recenter to retry.');

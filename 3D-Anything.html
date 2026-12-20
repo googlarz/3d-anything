@@ -1600,9 +1600,6 @@ async function startBrowser(onSample, onError, signal, assets = defaults, ui) {
         local = undefined;
         clearTimeout(freshness);
         freshness = undefined;
-        state?.begin(ui?.faceLock ? 'face' : 'manual', restart);
-        if (stopped)
-            return;
         if (ui?.faceLock) {
             try {
                 face = (0, fusion_js_1.cameraReader)(emit, ui.notify, fallback, ui.targetPolicy, aspect || 9 / 16);
@@ -1611,19 +1608,25 @@ async function startBrowser(onSample, onError, signal, assets = defaults, ui) {
                 fallback(error);
                 return;
             }
-            if (stopped)
+            if (stopped) {
                 face.close();
-            else
-                ui.choose = (x, y) => {
-                    if (stopped || !face)
-                        return;
-                    face.choose(x, y);
-                    clearTimeout(freshness);
-                    freshness = undefined;
-                    state?.begin('face', restart);
-                };
+                return;
+            }
+            ui.choose = (x, y) => {
+                if (stopped || !face)
+                    return;
+                face.choose(x, y);
+                clearTimeout(freshness);
+                freshness = undefined;
+                state?.begin('face', restart);
+            };
+            // Hosts may select a region synchronously on the first search event.
+            state?.begin('face', restart);
             return;
         }
+        state?.begin('manual', restart);
+        if (stopped)
+            return;
         local = (0, local_js_1.localReader)();
         warmup = performance.now() + 1200;
         ui?.notify('Manual target · Center your face inside the guide and hold still. Recenter to retry.');

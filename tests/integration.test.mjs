@@ -240,3 +240,24 @@ test('shared controller can select a locked target on the existing stream',async
   c.dispose();
   assert.throws(()=>c.selectTarget(.5,.5),/disposed/);
 });
+
+test('locked controller accepts a target from the first face search notification',async t=>{
+  const {tracks}=simulatedCapture(t);
+  const c=createController(new EventTarget(),undefined,'locked');
+  const accepted=[];
+  let armed=true;
+  c.onTrackingChange(({status,trackingMode})=>{
+    if(armed&&status==='searching'&&trackingMode==='face'){
+      armed=false;
+      accepted.push(c.selectTarget(.3,.4));
+    }
+  });
+  await c.start();
+  assert.deepEqual(accepted,[true]);
+  armed=true;
+  c.reacquire();
+  assert.deepEqual(accepted,[true,true]);
+  assert.deepEqual(tracks.map(track=>track.stops),[0]);
+  c.dispose();
+  assert.equal(tracks[0].stops,1);
+});
