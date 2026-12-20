@@ -170,16 +170,18 @@ export function cameraReader(emit:(value:Sample|null)=>void,notify:(message:stri
   const coarse=small.getContext('2d',{willReadFrequently:true});
   const full=fine.getContext('2d',{willReadFrequently:true});
   if(!coarse||!full)throw Error('Camera tracking needs Canvas 2D.');
-  let worker:Worker;
-  try{
-    if(!detectorCode)throw Error('Missing worker bundle');
-    const url=URL.createObjectURL(new Blob([detectorCode],{type:'text/javascript'}));
-    try{worker=new Worker(url)}finally{URL.revokeObjectURL(url)}
-  }catch{throw Error('Face detection is blocked here. Choose Manual target in Settings.')}
+  function spawn():Worker{
+    try{
+      if(!detectorCode)throw Error('Missing worker bundle');
+      const url=URL.createObjectURL(new Blob([detectorCode],{type:'text/javascript'}));
+      try{return new Worker(url)}finally{URL.revokeObjectURL(url)}
+    }catch{throw Error('Face detection is blocked here. Choose Manual target in Settings.')}
+  }
+  let worker=spawn(),lastRestart=-Infinity;
   let stopped=false, busy=false,started=-Infinity;
   const lock=new FaceLock();
   const snapshot=new Uint8Array(160*90);
-  let lastTimely=performance.now();
+  let staleSince=NaN;
   const raw=new Uint8Array(160*90),gray=new Uint8Array(160*90);
   function close(){
     if(stopped)return;
@@ -193,18 +195,39 @@ export function cameraReader(emit:(value:Sample|null)=>void,notify:(message:stri
     close();
     onFailure(Error('Face detection could not start here. Choose Manual target in Settings.'));
   }
-  worker.onerror=fail;
-  worker.onmessageerror=fail;
-  worker.onmessage=({data}:MessageEvent<Response>)=>{
-    if(stopped)return;
-    busy=false;
-    const now=performance.now();
-    if(now-data.time<=220){
-      lastTimely=now;
-      lock.observe(data.faces,data.time,snapshot);
-    }
+  function recover(now:number){
+    // One restart per ten seconds. Keep the stream, template and calibration.
+    if(now-lastRestart<10000){fail();return}
+    let replacement:Worker;
+    try{replacement=spawn()}catch{fail();return}
+    const old=worker;
+    worker=replacement;
+    old.terminate();
     snapshot.fill(0);
-  };
+    lastRestart=now;
+    staleSince=NaN;
+    busy=false;
+    started=-Infinity;
+    attach(worker);
+  }
+  function attach(owner:Worker){
+    const interrupted=()=>{
+      if(!stopped&&worker===owner)recover(performance.now());
+    };
+    owner.onerror=interrupted;
+    owner.onmessageerror=interrupted;
+    owner.onmessage=({data}:MessageEvent<Response>)=>{
+      if(stopped||worker!==owner||!busy||data.time!==started)return;
+      busy=false;
+      const now=performance.now();
+      if(now-data.time<=220){
+        staleSince=NaN;
+        lock.observe(data.faces,data.time,snapshot);
+      }else if(!Number.isFinite(staleSince))staleSince=now;
+      snapshot.fill(0);
+    };
+  }
+  attach(worker);
   notify('Face the camera for a moment. Tracking starts automatically.');
   return {
     close,
@@ -215,7 +238,10 @@ export function cameraReader(emit:(value:Sample|null)=>void,notify:(message:stri
     tick(video:HTMLVideoElement){
       if(stopped)return;
       const now=performance.now();
-      if((busy && now-started>3200)||now-lastTimely>3500)return fail();
+      // Only a pending job or repeated late replies indicate detector trouble.
+      // The video source has its own watchdog in startBrowser.
+      if((busy && now-started>1200)||now-staleSince>3500)recover(now);
+      if(stopped)return;
       coarse.drawImage(video,0,0,160,90);
       const data=coarse.getImageData(0,0,160,90).data;
       for(let i=0;i<gray.length;i++)raw[i]=(data[4*i]+2*data[4*i+1]+data[4*i+2])/4;

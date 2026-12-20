@@ -43,6 +43,7 @@ test('offline HTML starts camera, locks on, bridges loss and reacquires in the s
       return surface;
     }
   };
+  let stall=false,late;
   class Worker {
     constructor(){
       this.context={self:{postMessage:data=>this.onmessage({data})},atob};
@@ -50,6 +51,7 @@ test('offline HTML starts camera, locks on, bridges loss and reacquires in the s
     }
     postMessage(data){
       runs++;
+      if(stall){late=()=>this.onerror?.();return}
       this.context.self.onmessage({data});
     }
     terminate(){terminated++}
@@ -96,11 +98,26 @@ test('offline HTML starts camera, locks on, bridges loss and reacquires in the s
     for(let i=0;i<30;i++)step(128);
     assert.doesNotMatch(element('hint').textContent,/Manual target/);
     assert.equal(element('status').textContent,'Tracking live');
+    // A delayed camera frame should not be mistaken for a failed detector.
+    t+=3900;
+    step(128);
+    assert.equal(closed,0);
+    assert.equal(terminated,0);
+    // Keep receiving video while a single detector job hangs.
+    stall=true;
+    for(let i=0;i<15;i++)step(128);
+    assert.ok(late);
+    stall=false;
+    for(let i=0;i<110;i++)step(128);
+    assert.equal(terminated,1);
+    late();
+    for(let i=0;i<15;i++)step(128);
+    assert.equal(element('status').textContent,'Tracking live');
     assert.equal(cameras,1);
   }finally{
-    await element('start').onclick();
+    if(!closed)await element('start').onclick();
   }
-  assert.equal(terminated,1);
+  assert.equal(terminated,2);
   assert.equal(closed,1);
   assert.equal(frame,null);
 });

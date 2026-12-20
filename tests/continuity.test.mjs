@@ -158,3 +158,31 @@ test('session report excludes warmup and counts each ongoing gap exactly once',(
   assert.deepEqual(metrics.summary(2200),{seconds:1,validPercent:75,gaps:1,longestMs:1000});
   assert.equal(metrics.summary(2600).gaps,2);
 });
+
+import {cameraReader} from '../dist/fusion.js';
+test('a detector crash retries once, ignores retired callbacks and stops on a repeat crash',t=>{
+  const workers=[],errors=[];
+  const oldWorker=globalThis.Worker,oldDocument=globalThis.document;
+  t.after(()=>{
+    if(oldWorker===undefined)delete globalThis.Worker;else globalThis.Worker=oldWorker;
+    if(oldDocument===undefined)delete globalThis.document;else globalThis.document=oldDocument;
+  });
+  globalThis.document={createElement:()=>({getContext:()=>({})})};
+  globalThis.Worker=class {
+    stops=0;
+    constructor(){workers.push(this)}
+    terminate(){this.stops++}
+  };
+  const reader=cameraReader(()=>{},()=>{},error=>errors.push(error));
+  workers[0].onerror();
+  workers[0].onmessageerror();
+  assert.equal(workers.length,2);
+  assert.equal(workers[0].stops,1);
+  assert.equal(errors.length,0);
+  workers[1].onerror();
+  workers[1].onerror();
+  reader.close();
+  assert.equal(errors.length,1);
+  assert.equal(workers.length,2);
+  assert.equal(workers[1].stops,1);
+});
