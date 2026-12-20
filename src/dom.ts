@@ -33,7 +33,12 @@ export function createController(surface:HTMLElement, onError?:(error:Error)=>vo
   }
   function center(){pointer=origin();wake()}
   let starting:Promise<void>|undefined;
-  function stop(){starting=undefined;session?.abort();session=undefined;motion.reset();center()}
+  function stop(){
+    const previous=session;
+    starting=undefined;session=undefined;
+    motion.reset();center();
+    previous?.abort();
+  }
   function hidden(){if(document.hidden)stop()}
   surface.addEventListener('pointermove',point);
   surface.addEventListener('pointerleave',center);
@@ -43,6 +48,7 @@ export function createController(surface:HTMLElement, onError?:(error:Error)=>vo
     get status(){return tracking.status},
     get trackingMode(){return tracking.trackingMode},
     get lastSeenMs(){return tracking.lastSeenMs},
+    get captureToCallbackP95Ms(){return tracking.captureToCallbackP95Ms},
     get processingP95Ms(){return tracking.processingP95Ms},
     get confidence(){return tracking.confidence},
     onTrackingChange:tracking.onTrackingChange,
@@ -66,7 +72,8 @@ export function createController(surface:HTMLElement, onError?:(error:Error)=>vo
           await startBrowser((s,time)=>motion.push(s&&{...s,span:.115},time),
             error=>{if(session===owner){stop();onError?.(error)}},owner.signal,undefined,
             {video,tracking,targetPolicy,onAspect:ratio=>{motion=new Motion(ratio,true)},local:true,faceLock:true,automatic:true,onFallback:()=>motion.reset(),notify(){}});
-          if(session===owner)wake();
+          if(owner.signal.aborted)throw new DOMException("Camera start cancelled","AbortError");
+          wake();
         }catch(error){if(session===owner)stop();throw error}
       }
       open().then(resolve,reject);

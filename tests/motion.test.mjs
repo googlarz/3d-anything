@@ -84,3 +84,14 @@ test('smoothing response is stable across frame rates',()=>{
   assert.ok(Math.max(...values)-Math.min(...values)<1e-8);
   assert.ok(values.every(x=>x>.09&&x<.1));
 });
+
+test('moving fallback rejects sparse hits but recovers at both low and high rates',()=>{
+  for(const hz of [15,30,165,240]){
+    const m=new Motion(9/16,true);
+    const step=1000/hz;
+    for(let i=0;i<3*hz;i++)m.push(i%3===0?face:null,i*step);
+    assert.equal(m.ready,false);
+    for(let i=3*hz;i<5*hz;i++)m.push({...face,x:i%2?.4:.6},i*step);
+    assert.equal(m.ready,true);
+  }
+});

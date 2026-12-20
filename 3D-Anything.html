@@ -147,7 +147,7 @@ body:is(:fullscreen,.focus) #leave{display:flex}
   <button id="tour" aria-pressed="false">Play all scenes</button>
   <button id="clear" hidden>Remove model</button>
 </section>
-<footer><span id="hint" role="status">Move your pointer or drag to explore. Scroll to move closer.</span><span>v0.3.9</span></footer>
+<footer><span id="hint" role="status">Move your pointer or drag to explore. Scroll to move closer.</span><span>v0.3.10</span></footer>
 </main><script>(()=>{const modules={"./render.js":function(exports,require){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -987,6 +987,60 @@ function applyThreeCamera(camera, eye, width, height) {
     camera.projectionMatrixInverse.invert();
 }
 
+},"./ownership.js":function(exports,require){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.cameraOwner = cameraOwner;
+const core_js_1 = require("./core.js");
+// Remember the latest host projection, including resizes between tracked frames.
+// Only restore values we still own. Never round host matrices to Float32.
+function cameraOwner(camera) {
+    const { position: p, quaternion: q, projectionMatrix: m, projectionMatrixInverse: i } = camera;
+    const last = new Float64Array(16);
+    let pose, projection = [], inverse = [];
+    let x = 0, y = 0, z = 0;
+    function ownsProjection() {
+        if (!pose || m.elements.length !== 16)
+            return false;
+        for (let n = 0; n < 16; n++)
+            if (last[n] !== m.elements[n])
+                return false;
+        return true;
+    }
+    function ownsPose() {
+        return pose && p.x === x && p.y === y && p.z === z && q.x === 0 && q.y === 0 && q.z === 0 && q.w === 1;
+    }
+    return {
+        apply(eye, width, height) {
+            if (!ownsProjection()) {
+                projection = Array.from(m.elements);
+                inverse = Array.from(i.elements);
+            }
+            if (!ownsPose())
+                pose = [p.x, p.y, p.z, q.x, q.y, q.z, q.w];
+            (0, core_js_1.applyThreeCamera)(camera, eye, width, height);
+            last.set(m.elements);
+            x = eye.x;
+            y = eye.y;
+            z = eye.z;
+        },
+        restore() {
+            if (!pose)
+                return;
+            if (ownsPose()) {
+                p.set(pose[0], pose[1], pose[2]);
+                q.set(pose[3], pose[4], pose[5], pose[6]);
+                camera.updateMatrixWorld(true);
+            }
+            if (ownsProjection()) {
+                m.fromArray(projection);
+                i.fromArray(inverse);
+            }
+            pose = undefined;
+        }
+    };
+}
+
 },"./motion.js":function(exports,require){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -1005,6 +1059,8 @@ class Motion {
     baseline;
     candidates = [];
     start = 0;
+    calibrationMisses = 0;
+    calibrationHits = 0;
     initial = [];
     latest = -Infinity;
     seen = -Infinity;
@@ -1039,6 +1095,7 @@ class Motion {
         this.candidates = [];
         this.latest = this.seen = -Infinity;
         this.initial = [];
+        this.calibrationMisses = this.calibrationHits = 0;
         this.eye = home;
         this.period = 1000 / 30;
         this.speed = { x: 0, y: 0 };
@@ -1053,6 +1110,8 @@ class Motion {
             sample.span >= 0.025 && sample.span <= 0.6 && Math.abs(sample.yaw) <= 0.85)) {
             this.candidates = [];
             this.candidate = undefined;
+            if (!this.baseline)
+                this.calibrationMisses++;
             return;
         }
         // Undo foreshortening before estimating distance. Use an approximate pinhole
@@ -1062,6 +1121,7 @@ class Motion {
         const y = (0.5 - sample.y) * this.aspect * this.eyeSpan / span;
         if (!this.baseline) {
             if (Math.abs(sample.yaw) > 0.25) {
+                this.calibrationMisses++;
                 this.candidates = [];
                 return;
             }
@@ -1069,8 +1129,13 @@ class Motion {
                 // Some viewers start moving as soon as the preview lights up. After
                 // a second of continuous movement, use the median instead of getting
                 // stuck restarting the calibration window on every movement.
-                if (nowMs - this.seen > 275)
+                // Require two usable samples per miss for the moving fallback.
+                // Restart the window on sparse input so old observations expire.
+                if (nowMs - this.seen > 275 || 2 * this.calibrationMisses > this.calibrationHits) {
                     this.initial = [];
+                    this.calibrationMisses = this.calibrationHits = 0;
+                }
+                this.calibrationHits++;
                 // Keep enough elapsed time even for high-rate external trackers.
                 const tail = this.initial[this.initial.length - 1];
                 if (!tail || nowMs - tail.at >= 8)
@@ -1253,6 +1318,18 @@ class TrackingController {
     // Bounded timings only. Excludes asynchronous worker and display latency.
     times = [];
     cursor = 0;
+    delays = [];
+    delayCursor = 0;
+    recordCaptureDelay(ms) {
+        if (!Number.isFinite(ms) || ms < 0)
+            return;
+        this.delays[this.delayCursor] = ms;
+        this.delayCursor = (this.delayCursor + 1) % 120;
+    }
+    get captureToCallbackP95Ms() {
+        const sorted = this.delays.slice().sort((a, b) => a - b);
+        return sorted[Math.ceil(sorted.length * .95) - 1] ?? null;
+    }
     recordFrame(ms) {
         if (!Number.isFinite(ms) || ms < 0)
             return;
@@ -1295,6 +1372,8 @@ class TrackingController {
         }
     }
     begin(mode, reset) {
+        this.delays = [];
+        this.delayCursor = 0;
         this.times = [];
         this.cursor = 0;
         this.mode = mode;
@@ -1560,6 +1639,8 @@ async function startBrowser(onSample, onError, signal, assets = defaults, ui) {
                 lastFrame = performance.now();
                 // Source timestamps use the DOM high resolution clock when supplied.
                 const capture = metadata?.captureTime;
+                if (capture !== undefined && capture >= 0 && capture <= lastFrame)
+                    state?.recordCaptureDelay(lastFrame - capture);
                 frameTime = capture !== undefined && capture >= 0 && capture <= lastFrame ? capture : lastFrame;
                 if (lastFrame - frameTime > 220 || frameTime <= previousFrame) {
                     schedule();
@@ -1680,7 +1761,7 @@ async function startBrowser(onSample, onError, signal, assets = defaults, ui) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.spatialize = spatialize;
 const tracking_js_1 = require("./tracking.js");
-const core_js_1 = require("./core.js");
+const ownership_js_1 = require("./ownership.js");
 const motion_js_1 = require("./motion.js");
 const browser_js_1 = require("./browser.js");
 /** One controller per camera. Call update immediately before the host renders. */
@@ -1689,10 +1770,7 @@ function spatialize(options) {
     let motion = new motion_js_1.Motion(options.frameAspect, true, options.calibration || undefined);
     let display = new motion_js_1.DisplayMotion();
     const smooth = { fast: .65, smooth: 1.15, steady: 1.55 };
-    const p = { ...camera.position }, q = camera.quaternion;
-    const rotation = [q.x, q.y, q.z, q.w];
-    const matrix = Float32Array.from(camera.projectionMatrix.elements);
-    const inverse = Float32Array.from(camera.projectionMatrixInverse.elements);
+    const owner = (0, ownership_js_1.cameraOwner)(camera);
     let stream, disposed = false;
     function check() {
         if (disposed)
@@ -1701,16 +1779,18 @@ function spatialize(options) {
     let starting;
     function stop() {
         starting = undefined;
-        stream?.abort();
+        const previous = stream;
         stream = undefined;
         display = new motion_js_1.DisplayMotion();
         motion = new motion_js_1.Motion(options.frameAspect, true, options.calibration || undefined);
+        previous?.abort();
     }
     const tracking = new tracking_js_1.TrackingController();
     return {
         get status() { return tracking.status; },
         get trackingMode() { return tracking.trackingMode; },
         get lastSeenMs() { return tracking.lastSeenMs; },
+        get captureToCallbackP95Ms() { return tracking.captureToCallbackP95Ms; },
         get processingP95Ms() { return tracking.processingP95Ms; },
         get confidence() { return tracking.confidence; },
         onTrackingChange: tracking.onTrackingChange,
@@ -1752,6 +1832,8 @@ function spatialize(options) {
                         onFallback: () => { manual = true; motion = setup(); },
                         notify: message => options.onStatus?.(message)
                     });
+                    if (session.signal.aborted)
+                        throw new DOMException("Camera start cancelled", "AbortError");
                 }
                 catch (e) {
                     if (stream === session)
@@ -1767,7 +1849,7 @@ function spatialize(options) {
             check();
             const goal = motion.read(now);
             const eye = stream ? display.step(goal, now, smooth[options.smoothing ?? 'smooth']) : goal;
-            (0, core_js_1.applyThreeCamera)(camera, eye, options.width, options.height);
+            owner.apply(eye, options.width, options.height);
             return eye;
         },
         recenter() { check(); motion.reset(); },
@@ -1776,14 +1858,10 @@ function spatialize(options) {
         dispose() {
             if (disposed)
                 return;
-            stop();
             disposed = true;
             tracking.dispose();
-            camera.position.set(p.x, p.y, p.z);
-            q.set(...rotation);
-            camera.updateMatrixWorld(true);
-            camera.projectionMatrix.fromArray(matrix);
-            camera.projectionMatrixInverse.fromArray(inverse);
+            stop();
+            owner.restore();
         }
     };
 }
@@ -2662,16 +2740,17 @@ function defineThreeDAnything() {
                 if (this.motion.ready && this.status.textContent !== 'Camera on · local motion') {
                     this.status.textContent = 'Camera on · local motion';
                 }
-            }, fail, session.signal, undefined, capture).catch(error => {
+            }, fail, session.signal, undefined, capture).then(() => {
                 if (session.signal.aborted)
-                    return;
+                    throw new DOMException('Camera start cancelled', 'AbortError');
+            }, error => {
                 fail(error);
                 throw error;
             });
             return this.starting;
         }
         stopCamera() {
-            this.session?.abort();
+            const previous = this.session;
             this.session = this.starting = this.capture = undefined;
             this.preview.replaceChildren();
             this.preview.hidden = true;
@@ -2679,6 +2758,7 @@ function defineThreeDAnything() {
             if (this.draw)
                 this.status.textContent = help;
             this.recenter();
+            previous?.abort();
         }
         reacquire() {
             this.recenter();

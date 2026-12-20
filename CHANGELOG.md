@@ -1,3 +1,10 @@
+# 3D Anything 0.3.10
+
+- Preserve camera ownership during synchronous stop/restart callbacks. SDK, DOM and Web Component callers now receive AbortError when a pending start is cancelled.
+- Restore the latest host projection after a resize. Set enabled={false} on HeadTracking to yield the camera during cutscenes.
+- Reject sparse calibration windows during motion and report capture-to-callback delay separately from processing time.
+- Includes the tracking, target lock, motion and depth renderer updates since the previous release.
+
 # 3D Anything 0.3.9
 
 This cumulative release covers the tracking roadmap since 0.3.0. The numbers below identify milestones included together in 0.3.9.

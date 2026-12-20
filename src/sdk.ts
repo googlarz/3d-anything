@@ -1,14 +1,9 @@
 import {TrackingController} from './tracking.js';
-import {applyThreeCamera, type ThreeCamera} from './core.js';
+import {cameraOwner} from './ownership.js';
 import {Motion,DisplayMotion,type Calibration,type Sample} from './motion.js';
 import {startBrowser,type BrowserAssets} from './browser.js';
 
-interface Camera extends ThreeCamera {
-  position: ThreeCamera['position'] & {x:number;y:number;z:number};
-  quaternion: ThreeCamera['quaternion'] & {x:number;y:number;z:number;w:number;set(x:number,y:number,z:number,w:number):void};
-  projectionMatrix: ThreeCamera['projectionMatrix'] & {elements:ArrayLike<number>};
-  projectionMatrixInverse: ThreeCamera['projectionMatrixInverse'] & {elements:ArrayLike<number>};
-}
+type Camera=Parameters<typeof cameraOwner>[0];
 
 export interface SpatialOptions {
   camera: Camera;
@@ -33,24 +28,23 @@ export function spatialize(options:SpatialOptions){
   let motion=new Motion(options.frameAspect,true,options.calibration||undefined);
   let display=new DisplayMotion();
   const smooth={fast:.65,smooth:1.15,steady:1.55};
-  const p={...camera.position}, q=camera.quaternion;
-  const rotation=[q.x,q.y,q.z,q.w] as const;
-  const matrix=Float32Array.from(camera.projectionMatrix.elements);
-  const inverse=Float32Array.from(camera.projectionMatrixInverse.elements);
+  const owner=cameraOwner(camera);
   let stream:AbortController|undefined,disposed=false;
   function check(){if(disposed)throw Error('Controller disposed')}
   let starting:Promise<void>|undefined;
   function stop(){starting=undefined;
-    stream?.abort();
+    const previous=stream;
     stream=undefined;
     display=new DisplayMotion();
     motion=new Motion(options.frameAspect,true,options.calibration||undefined);
+    previous?.abort();
   }
   const tracking=new TrackingController();
   return {
     get status(){return tracking.status},
     get trackingMode(){return tracking.trackingMode},
     get lastSeenMs(){return tracking.lastSeenMs},
+    get captureToCallbackP95Ms(){return tracking.captureToCallbackP95Ms},
     get processingP95Ms(){return tracking.processingP95Ms},
     get confidence(){return tracking.confidence},
     onTrackingChange:tracking.onTrackingChange,
@@ -87,6 +81,7 @@ export function spatialize(options:SpatialOptions){
             onFallback:()=>{manual=true;motion=setup()},
             notify:message=>options.onStatus?.(message)
           });
+          if(session.signal.aborted)throw new DOMException("Camera start cancelled","AbortError");
         }catch(e){if(stream===session)stop();throw e}
       }
       open().then(resolve,reject);
@@ -97,7 +92,7 @@ export function spatialize(options:SpatialOptions){
       check();
       const goal=motion.read(now);
       const eye=stream?display.step(goal,now,smooth[options.smoothing??'smooth']):goal;
-      applyThreeCamera(camera,eye,options.width,options.height);
+      owner.apply(eye,options.width,options.height);
       return eye;
     },
     recenter(){check();motion.reset()},
@@ -105,13 +100,9 @@ export function spatialize(options:SpatialOptions){
     stop,
     dispose(){
       if(disposed)return;
-      stop();
       disposed=true;tracking.dispose();
-      camera.position.set(p.x,p.y,p.z);
-      q.set(...rotation);
-      camera.updateMatrixWorld(true);
-      camera.projectionMatrix.fromArray(matrix);
-      camera.projectionMatrixInverse.fromArray(inverse);
+      stop();
+      owner.restore();
     }
   };
 }

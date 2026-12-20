@@ -262,8 +262,9 @@ export function defineThreeDAnything(): void {
         if (this.motion.ready && this.status.textContent !== 'Camera on · local motion') {
           this.status.textContent = 'Camera on · local motion';
         }
-      }, fail, session.signal, undefined, capture).catch(error => {
-        if (session.signal.aborted) return;
+      }, fail, session.signal, undefined, capture).then(() => {
+        if (session.signal.aborted) throw new DOMException('Camera start cancelled', 'AbortError');
+      }, error => {
         fail(error);
         throw error;
       });
@@ -271,13 +272,14 @@ export function defineThreeDAnything(): void {
     }
 
     stopCamera() {
-      this.session?.abort();
+      const previous = this.session;
       this.session = this.starting = this.capture = undefined;
       this.preview.replaceChildren();
       this.preview.hidden = true;
       this.toggle.textContent = 'Start camera';
       if (this.draw) this.status.textContent = help;
       this.recenter();
+      previous?.abort();
     }
 
     reacquire(){

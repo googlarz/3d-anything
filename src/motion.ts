@@ -25,6 +25,8 @@ export class Motion {
   private baseline: { x: number; y: number; span: number } | undefined;
   private candidates: Array<{ x: number; y: number; span: number }> = [];
   private start = 0;
+  private calibrationMisses=0;
+  private calibrationHits=0;
   private initial: {x:number;y:number;span:number;at:number}[]=[];
   private latest = -Infinity;
   private seen = -Infinity;
@@ -64,6 +66,7 @@ export class Motion {
     this.candidates = [];
     this.latest = this.seen = -Infinity;
     this.initial=[];
+    this.calibrationMisses=this.calibrationHits=0;
     this.eye = home;
     this.period=1000/30;
     this.speed={x:0,y:0};
@@ -78,6 +81,7 @@ export class Motion {
         sample.span >= 0.025 && sample.span <= 0.6 && Math.abs(sample.yaw) <= 0.85)) {
       this.candidates = [];
       this.candidate=undefined;
+      if(!this.baseline)this.calibrationMisses++;
       return;
     }
 
@@ -88,6 +92,7 @@ export class Motion {
     const y = (0.5 - sample.y) * this.aspect * this.eyeSpan / span;
     if (!this.baseline) {
       if (Math.abs(sample.yaw) > 0.25) {
+        this.calibrationMisses++;
         this.candidates = [];
         return;
       }
@@ -95,7 +100,13 @@ export class Motion {
         // Some viewers start moving as soon as the preview lights up. After
         // a second of continuous movement, use the median instead of getting
         // stuck restarting the calibration window on every movement.
-        if(nowMs-this.seen>275)this.initial=[];
+        // Require two usable samples per miss for the moving fallback.
+        // Restart the window on sparse input so old observations expire.
+        if(nowMs-this.seen>275||2*this.calibrationMisses>this.calibrationHits){
+          this.initial=[];
+          this.calibrationMisses=this.calibrationHits=0;
+        }
+        this.calibrationHits++;
         // Keep enough elapsed time even for high-rate external trackers.
         const tail=this.initial[this.initial.length-1];
         if(!tail||nowMs-tail.at>=8)this.initial.push({x,y,span,at:nowMs});

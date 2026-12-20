@@ -118,3 +118,54 @@ test('concurrent camera starts share the permission outcome and can retry',async
   assert.equal(requests,2);
   view.dispose();
 });
+
+import {PerspectiveCamera} from 'three';
+import {createController} from '../dist/dom.js';
+
+test('dispose preserves host projection changes before and after the last update',()=>{
+  for(const timing of ['unused','before','after']){
+    const camera=new PerspectiveCamera(60,1,.1,100);
+    const view=spatialize({camera,width:.52,height:.30});
+    if(timing!=='unused')view.update(10);
+    camera.aspect=2;camera.updateProjectionMatrix();
+    const matrix=camera.projectionMatrix.clone(),inverse=camera.projectionMatrixInverse.clone();
+    if(timing==='before')view.update(20);
+    view.dispose();
+    assert.ok(camera.projectionMatrix.equals(matrix));
+    assert.ok(camera.projectionMatrixInverse.equals(inverse));
+  }
+});
+
+for(const mode of ['sdk','dom']){
+  test(mode+' abort rejects pending starts and idle restart remains stoppable',async t=>{
+    const tracks=[];
+    function replace(name,value){
+      const old=Object.getOwnPropertyDescriptor(globalThis,name);
+      Object.defineProperty(globalThis,name,{value,configurable:true});
+      t.after(()=>old?Object.defineProperty(globalThis,name,old):delete globalThis[name]);
+    }
+    replace('document',Object.assign(new EventTarget(),{createElement:n=>n==='video'?{
+      play(){},pause(){},requestVideoFrameCallback(){return 1},cancelVideoFrameCallback(){},
+      videoWidth:640,videoHeight:360
+    }:{getContext:()=>({})}}));
+    replace('Worker',class{terminate(){}});
+    replace('navigator',{mediaDevices:{async getUserMedia(){
+      const track=Object.assign(new EventTarget(),{stops:0,stop(){this.stops++}});
+      tracks.push(track);
+      return {getTracks:()=>[track]};
+    }}});
+    const view=mode==='sdk'?spatialize({camera:cameraFixture(),width:.5,height:.3,tracking:'manual'})
+      :createController(new EventTarget());
+    t.after(()=>view.dispose());
+    const pending=Promise.allSettled([view.start(),view.start()]);
+    view.stop();
+    assert.deepEqual((await pending).map(r=>r.reason?.name),['AbortError','AbortError']);
+    let next,armed=false;
+    view.onTrackingChange(({status})=>{
+      if(armed&&status==='idle'){armed=false;next=view.start()}
+    });
+    await view.start();armed=true;view.stop();await next;
+    view.dispose();
+    assert.deepEqual(tracks.map(track=>track.stops),[1,1,1]);
+  });
+}

@@ -221,6 +221,7 @@ export async function startBrowser(
         lastFrame=performance.now();
         // Source timestamps use the DOM high resolution clock when supplied.
         const capture=metadata?.captureTime;
+        if(capture!==undefined&&capture>=0&&capture<=lastFrame)state?.recordCaptureDelay(lastFrame-capture);
         frameTime=capture!==undefined&&capture>=0&&capture<=lastFrame?capture:lastFrame;
         if(lastFrame-frameTime>220||frameTime<=previousFrame){
           schedule();

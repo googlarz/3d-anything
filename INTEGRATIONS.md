@@ -1,6 +1,6 @@
 # 3D Anything integrations
 
-Use Node 22 or newer. From a checkout run `npm ci`, `npm run build:packages` and `npm pack ./dist/packages/dom`. Install the resulting local archive in your project with `npm install ./3d-anything-dom-0.3.9.tgz`. Repeat for react, r3f or depth. The scoped names below are local packages. No npm registry publication is required. Alternatively, run `npm pack` at the root and install that archive for all four entry points. Replace `@3d-anything/dom` with `3d-anything/dom`, and similarly for the others.
+Use Node 22 or newer. From a checkout run `npm ci`, `npm run build:packages` and `npm pack ./dist/packages/dom`. Install the resulting local archive in your project with `npm install ./3d-anything-dom-0.3.10.tgz`. Repeat for react, r3f or depth. The scoped names below are local packages. No npm registry publication is required. Alternatively, run `npm pack` at the root and install that archive for all four entry points. Replace `@3d-anything/dom` with `3d-anything/dom`, and similarly for the others.
 
 Run in a browser on HTTPS or localhost. Allow blob workers. Call start from a click and handle camera denial. Pointer movement works without permission. The examples use one viewer and unscaled, screen-aligned coordinates. Release each view on unmount.
 
@@ -132,3 +132,9 @@ For shared DOM, React, depth and Fiber use `createController(surface, onError, '
 The SDK stops its camera when the document becomes hidden. Start it again explicitly. Calls during startup share the same outcome. For browser capture the second sample callback argument is capture time in milliseconds when available, otherwise callback arrival time. Use the performance.now() time domain for rendering. Duplicate, reversed and over-220 ms old source frames are skipped.
 
 Depth views use WebGL2 for images of at least 65,536 pixels when available. Choose `renderer: 'cpu'` to avoid an extra graphics context. Read view.renderer to check the active path. Identical offsets skip rendering. Use a dedicated output canvas.
+
+### Camera ownership and timing (0.3.10)
+
+Handle `AbortError` when cancelling a pending SDK or DOM start. Detach automatic restart listeners before intentionally stopping a stream. In Fiber, set `<HeadTracking enabled={false} ... />` during cutscenes to release the camera pose and projection. This leaves capture running. Call the controller's stop method to turn the webcam off. While enabled, use a dedicated camera or animate its parent. After a resize, update the host projection before the next tracked frame.
+
+The SDK and DOM controller expose `captureToCallbackP95Ms` over the last 120 valid capture timestamps, including late arrivals rejected by tracking. It is null without timestamp support. This excludes detection and rendering. Do not add independent percentiles to estimate end-to-end latency.

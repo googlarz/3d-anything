@@ -22,6 +22,17 @@ export class TrackingController {
   // Bounded timings only. Excludes asynchronous worker and display latency.
   private times:number[]=[];
   private cursor=0;
+  private delays:number[]=[];
+  private delayCursor=0;
+  recordCaptureDelay(ms:number){
+    if(!Number.isFinite(ms)||ms<0)return;
+    this.delays[this.delayCursor]=ms;
+    this.delayCursor=(this.delayCursor+1)%120;
+  }
+  get captureToCallbackP95Ms(){
+    const sorted=this.delays.slice().sort((a,b)=>a-b);
+    return sorted[Math.ceil(sorted.length*.95)-1]??null;
+  }
   recordFrame(ms:number){
     if(!Number.isFinite(ms)||ms<0)return;
     this.times[this.cursor]=ms;
@@ -61,6 +72,7 @@ export class TrackingController {
     }
   }
   begin(mode:TrackingMode,reset?:()=>void){
+    this.delays=[];this.delayCursor=0;
     this.times=[];
     this.cursor=0;
     this.mode=mode;

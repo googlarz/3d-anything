@@ -3,15 +3,16 @@ import {useLayoutEffect,useRef} from 'react';
 import {useFrame,useThree} from '@react-three/fiber';
 import type {PerspectiveCamera} from 'three';
 import {createController,type Controller,type View} from './dom.js';
-import {applyThreeCamera} from './core.js';
+import {cameraOwner} from './ownership.js';
 
 export interface HeadTrackingProps {
+  enabled?:boolean;
   width:number;
   height?:number;
   controller?:Controller;
   onReady?:(controller:Controller|null)=>void;
 }
-export function HeadTracking({width,height,controller,onReady}:HeadTrackingProps){
+export function HeadTracking({enabled=true,width,height,controller,onReady}:HeadTrackingProps){
   const camera=useThree(s=>s.camera) as PerspectiveCamera;
   const surface=useThree(s=>s.gl.domElement);
   const invalidate=useThree(s=>s.invalidate);
@@ -20,21 +21,23 @@ export function HeadTracking({width,height,controller,onReady}:HeadTrackingProps
   useLayoutEffect(()=>{ready.current=onReady},[onReady]);
   useLayoutEffect(()=>{
     if(!camera.isPerspectiveCamera)throw Error('HeadTracking requires a perspective camera');
-    const p=camera.position.clone(),q=camera.quaternion.clone();
-    const projection=camera.projectionMatrix.clone(),inverse=camera.projectionMatrixInverse.clone();
     const source=controller??createController(surface);
     const off=source.subscribe(eye=>{pose.current=eye;invalidate()});
     ready.current?.(source);
     return ()=>{
       off();if(!controller)source.dispose();
-      camera.position.copy(p);camera.quaternion.copy(q);
-      camera.projectionMatrix.copy(projection);camera.projectionMatrixInverse.copy(inverse);
-      camera.updateMatrixWorld(true);ready.current?.(null);invalidate();
+      ready.current?.(null);invalidate();
     };
   },[camera,surface,controller,invalidate]);
+  const owner=useRef<ReturnType<typeof cameraOwner>|null>(null);
+  useLayoutEffect(()=>{
+    if(!enabled)return;
+    const active=owner.current=cameraOwner(camera);
+    return ()=>{active.restore();owner.current=null};
+  },[camera,enabled]);
   useFrame(({size})=>{
     if(size.width>0&&size.height>0)
-      applyThreeCamera(camera,pose.current,width,height??width*size.height/size.width);
+      owner.current?.apply(pose.current,width,height??width*size.height/size.width);
   });
   return null;
 }

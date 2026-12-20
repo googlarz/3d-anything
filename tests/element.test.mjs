@@ -127,10 +127,11 @@ test('manual camera, late permission, hide and disconnect stop only their own st
   assert.equal(viewer.startCamera(), pending);
   assert.equal(requests, 1);
   viewer.stopCamera();
+  await assert.rejects(pending, {name:'AbortError'});
   await viewer.startCamera();
   assert.equal(viewer.cameraActive, true);
   grant({ getTracks: () => [old] });
-  await pending;
+  await Promise.resolve();
   assert.equal(old.stops, 1);
   assert.equal(active.stops, 0);
   assert.equal(viewer.cameraActive, true);

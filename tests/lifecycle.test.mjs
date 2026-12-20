@@ -310,5 +310,7 @@ test('old and out-of-order video frames are dropped before tracking',async t=>{
   }
   assert.equal(samples.length,2);
   assert.equal(state.status,'searching');
+  assert.equal(state.captureToCallbackP95Ms,450);
   s.abort();
+  assert.equal(state.captureToCallbackP95Ms,null);
 });

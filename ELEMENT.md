@@ -46,7 +46,7 @@ For an embedded page, the host must permit camera use, including the iframe's `a
 | `tracking` | Read-only capture diagnostics and onTrackingChange subscription. See [Integrations](INTEGRATIONS.md). |
 | `setModel(data)` | Overrides the built-in scene with interleaved triangles. Use `setModel(null)` to return to the selected scene. |
 
-Stopping a pending request can leave the browser permission prompt visible. A late stream is released immediately. Hiding the tab, leaving the page, losing the graphics context or removing the element stops capture. Returning to the page or reattaching the viewer never restarts capture automatically. For a CSS-only hide, call `stopCamera()` yourself.
+Stopping a pending request rejects its promise with `AbortError` and can leave the browser permission prompt visible. A late stream is released immediately. Hiding the tab, leaving the page, losing the graphics context or removing the element stops capture. Returning to the page or reattaching the viewer never restarts capture automatically. For a CSS-only hide, call `stopCamera()` yourself.
 
 ## Display a local GLB
 

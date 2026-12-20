@@ -125,3 +125,23 @@ test('one broken subscriber cannot mutate another view or stop the display clock
   assert.ok(seen[2]>seen[1]&&seen[2]<.12);
   controller.dispose();
 });
+
+test('Fiber yields to a cutscene and preserves a host resize across tracked frames',async t=>{
+  globalThis.self={cancelAnimationFrame(){}}; t.after(()=>delete globalThis.self);
+  const camera=new PerspectiveCamera(60,1,.1,100),controller=source();
+  const component=enabled=>h(HeadTracking,{width:.32,controller,enabled});
+  const renderer=await create(component(true),{camera});
+  await renderer.advanceFrames(1,1/60);
+  camera.aspect=2;camera.updateProjectionMatrix();
+  const resized=camera.projectionMatrix.clone();
+  await renderer.advanceFrames(1,1/60);
+  await renderer.update(component(false));
+  assert.ok(camera.projectionMatrix.equals(resized));
+  camera.position.set(3,4,5);
+  await renderer.advanceFrames(2,1/60);
+  assert.deepEqual(camera.position.toArray(),[3,4,5]);
+  await renderer.update(component(true));
+  await renderer.advanceFrames(1,1/60);
+  await renderer.unmount();
+  assert.deepEqual(camera.position.toArray(),[3,4,5]);
+});
