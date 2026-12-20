@@ -147,7 +147,7 @@ body:is(:fullscreen,.focus) #leave{display:flex}
   <button id="tour" aria-pressed="false">Play all scenes</button>
   <button id="clear" hidden>Remove model</button>
 </section>
-<footer><span id="hint" role="status">Move your pointer or drag to explore. Scroll to move closer.</span><span>v0.3.16</span></footer>
+<footer><span id="hint" role="status">Move your pointer or drag to explore. Scroll to move closer.</span><span>v0.3.17</span></footer>
 </main><script>(()=>{const modules={"./render.js":function(exports,require){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -2997,7 +2997,9 @@ class FaceLock {
         // Match the display hold time, independent of frame rate. Preserve
         // the original template longer during crossings to avoid a handoff.
         const gap = time - this.lastGood;
-        if (time - Math.max(this.lastGood, this.lockedAt) > 700 && time - this.severalAt > 1900) {
+        // Only a live match renews the grace period, never another bystander.
+        const grace = time - this.severalAt <= 1900 ? 1900 : 700;
+        if (time - Math.max(this.lastGood, this.lockedAt) > grace) {
             this.patch = undefined;
             this.ambiguous = false;
             return null;

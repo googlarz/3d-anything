@@ -171,7 +171,9 @@ export class FaceLock {
     // Match the display hold time, independent of frame rate. Preserve
     // the original template longer during crossings to avoid a handoff.
     const gap=time-this.lastGood;
-    if(time-Math.max(this.lastGood,this.lockedAt)>700 && time-this.severalAt>1900){
+    // Only a live match renews the grace period, never another bystander.
+    const grace=time-this.severalAt<=1900?1900:700;
+    if(time-Math.max(this.lastGood,this.lockedAt)>grace){
       this.patch=undefined;
       this.ambiguous=false;
       return null;

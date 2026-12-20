@@ -463,3 +463,21 @@ test('locked viewer survives detector silence at 4 Hz with jitter and rejects in
     assert.equal(lock.requiresSelection,true);
   }
 });
+
+test('repeated crowds cannot renew a missing locked player indefinitely',()=>{
+  const lock=new FaceLock('locked'),g=frame(),blank=new Uint8Array(g.length);
+  lock.observe([box],0,g);
+  lock.observe([box],50,g);
+  assert.ok(lock.read(g,100));
+  for(let t=200;t<=2200;t+=100){
+    lock.observe([box,{...box,x:.8}],t,blank);
+    assert.equal(lock.read(blank,t+1),null);
+    if(t===1000)assert.equal(lock.requiresSelection,false);
+  }
+  assert.equal(lock.requiresSelection,true);
+  assert.equal(lock.read(g,2300),null);
+  lock.choose(.5,.5,2400);
+  lock.observe([box],2410,g);
+  lock.observe([box],2510,g);
+  assert.ok(lock.read(g,2520));
+});
