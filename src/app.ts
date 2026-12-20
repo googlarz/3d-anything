@@ -93,15 +93,40 @@ function resetGuide(){
   lastFace=-Infinity;
   ready=everDetected=false;
 }
+const picker=el('pickFace'),aim=el('aim');
+let aimX=50,aimY=50;
+function moveAim(x:number,y:number){
+  aimX=Math.max(0,Math.min(100,x));
+  aimY=Math.max(0,Math.min(100,y));
+  aim.style.left=aimX+'%';
+  aim.style.top=aimY+'%';
+  picker.setAttribute('aria-label',`Select face at ${aimX}% from left, ${aimY}% from top. Move with arrows and press Enter or Space.`);
+}
+picker.onkeydown=e=>{
+  if(e.ctrlKey||e.altKey||e.metaKey)return;
+  const dx=Number(e.key==='ArrowRight')-Number(e.key==='ArrowLeft');
+  const dy=Number(e.key==='ArrowDown')-Number(e.key==='ArrowUp');
+  if(!dx&&!dy)return;
+  e.preventDefault();e.stopPropagation();
+  const step=e.shiftKey?1:5;
+  moveAim(aimX+dx*step,aimY+dy*step);
+};
 function setPreview(){
   preview.hidden=!session||provider.value==='mac';
   preview.classList.toggle('concealed',!showPreview.checked);
+  picker.hidden=preview.hidden||!showPreview.checked||!ui.faceLock;
+  if(picker.hidden)moveAim(50,50);
 }
 showPreview.onchange=setPreview;
 preview.onclick=e=>{
   if(!session||!ui.choose)return;
-  const r=preview.getBoundingClientRect();
-  const x=1-(e.clientX-r.left)/r.width,y=(e.clientY-r.top)/r.height;
+  let x=1-aimX/100,y=aimY/100;
+  if(e.target!==picker||e.detail!==0){
+    const r=preview.getBoundingClientRect();
+    if(!r.width||!r.height)return;
+    x=1-(e.clientX-r.left)/r.width;
+    y=(e.clientY-r.top)/r.height;
+  }else if(picker.hidden)return;
   motion.reset();resetGuide();
   guide.style.left=(100-100*x)+'%';
   guide.style.top=(100*y)+'%';
@@ -323,11 +348,11 @@ button.onclick=async()=>{
   ui.onFallback=()=>{
     if(signal.aborted)return;
     motion=cameraMotion();resetGuide();continuity=new Continuity();
-    preview.classList.remove('selectable');preview.title='Manual target';
+    preview.classList.remove('selectable');preview.title='Manual target';setPreview();
   };
   ui.local=provider.value==='local'||ui.faceLock;
   preview.classList.toggle('selectable',ui.faceLock);
-  preview.title=ui.faceLock?'Click a face to follow it':'Mirrored preview';
+  preview.title=ui.faceLock?'Click a face or use arrow keys and Enter':'Mirrored preview';
   resetGuide();setPreview();
   continuity=new Continuity();
   monitor=new Monitor();

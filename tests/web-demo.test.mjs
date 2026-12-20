@@ -141,6 +141,7 @@ test('offline HTML starts camera, locks on, bridges loss and reacquires in the s
 
   // The locked preview must not claim to be live after a geometry change.
   element('provider').value='locked';
+  element('showPreview').checked=true;
   const video=element('feed');
   video.videoWidth=640;video.videoHeight=360;
   await element('start').onclick();
@@ -158,6 +159,21 @@ test('offline HTML starts camera, locks on, bridges loss and reacquires in the s
     assert.doesNotMatch(element('hint').textContent,/press R/);
     advance();
     assert.ok(runs>before);
+    const picker=element('pickFace');
+    assert.equal(picker.hidden,false);
+    let handled=0;
+    for(const key of ['ArrowRight','ArrowRight','ArrowDown']){
+      picker.onkeydown({key,preventDefault(){handled++},stopPropagation(){}});
+    }
+    assert.equal(handled,3);
+    assert.equal(element('aim').style.left,'60%');
+    element('preview').onclick({target:picker,detail:0});
+    assert.equal(element('guide').style.left,'60%');
+    assert.ok(Math.abs(parseFloat(element('guide').style.top)-55)<.001);
+    assert.equal(element('status').textContent,'Finding viewer');
+    element('showPreview').checked=false;
+    element('showPreview').onchange();
+    assert.equal(picker.hidden,true);
     assert.equal(cameras,2);
   }finally{
     await element('start').onclick();

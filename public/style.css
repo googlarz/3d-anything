@@ -75,3 +75,7 @@ body:is(:fullscreen,.focus) #leave{display:flex}
 #guide{will-change:transform}
 #preview.selectable:not(.concealed){cursor:crosshair;pointer-events:auto}
 #preview.selectable :is(video,span){pointer-events:none}
+#pickFace{position:absolute;inset:0;width:100%;height:100%;padding:0;border:0;background:transparent;cursor:crosshair;transform:none}
+#pickFace[hidden]{display:none}
+#aim{display:none;position:absolute;left:50%;top:50%;width:14px;height:14px;transform:translate(-50%,-50%);border:2px solid white;box-shadow:0 0 0 2px black,inset 0 0 0 1px black;border-radius:50%}
+#pickFace:focus-visible #aim{display:block}

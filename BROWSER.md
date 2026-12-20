@@ -23,3 +23,7 @@ One viewer, unmirrored input. Lost detection yields null. The position is based 
 The web playground defaults to Local motion. This uses a small image patch centred on the guide, not face detection. Keep your face centred for two seconds and use Recenter after a large movement. No external files are needed. MediaPipe is still available in the selector. Both modes request camera permission before any model download and display a mirrored preview. The SDK default remains MediaPipe.
 
 On macOS, Web-Camera.command serves just the generated HTML on loopback using Python 3, then opens the system browser. Close the tab and stop the process with Ctrl+C. For embedded previews where the host forbids camera use, open in a standalone browser instead.
+
+### Keyboard face selection
+
+With the preview visible in Auto (face mode), Face lock or Player lock, Tab to the preview. Move the white ring with the arrow keys (5% per step, or 1% with Shift). Press Enter or Space to select the face. The ring follows the mirrored image. Arrow keys elsewhere still change scenes. Press R to restart the search.
