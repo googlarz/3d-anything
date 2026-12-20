@@ -1,6 +1,6 @@
-# 3D Anything 0.3.15
+# 3D Anything 0.3.22
 
-[Open live demo](https://googlarz.github.io/3d-anything/) · [Integration examples](INTEGRATIONS.md) · [Download standalone demo](https://github.com/googlarz/3d-anything/releases/download/v0.3.15/3D-Anything.html)
+[Open live demo](https://googlarz.github.io/3d-anything/) · [Integration examples](INTEGRATIONS.md) · [Download standalone demo](https://github.com/googlarz/3d-anything/releases/download/v0.3.22/3D-Anything.html)
 
 A single-viewer head-coupled perspective prototype. Move sideways to reveal surfaces behind an occluder. Objects on the physical screen plane stay fixed. Both eyes see the same image.
 

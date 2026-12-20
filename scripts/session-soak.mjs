@@ -12,7 +12,7 @@ const heap=[];
 let frames=0,samples=0,gaps=0,recovered=0,transitions=0;
 const off=tracking.onTrackingChange(()=>transitions++);
 for(let minute=0;minute<60;minute++){
-  const hz=[15,30,60,120][minute%4],latency=[0,50,100,150][Math.floor(minute/4)%4];
+  const hz=[4,15,30,60,120][minute%5],latency=[0,50,100,150][Math.floor(minute/5)%4];
   motion.reset();display.reset();tracking.begin('face');
   const view=spatialize({camera,width:.52,height:.30});
   let waiting=false,low=Infinity,high=-Infinity;
@@ -22,9 +22,10 @@ for(let minute=0;minute<60;minute++){
       const lost=t%10000>=9000;
       const sample=lost?null:{x:.5+.09*Math.sin(t*.004),y:.5,span:.115,yaw:0};
       motion.push(sample,t,t+latency);
+      view.push(sample,t,t+latency);
       tracking.frame(!lost,t);
       tracking.recordCaptureDelay(latency);
-      tracking.recordFrame(i%9);
+      tracking.recordFrame(samples%9);
       if(!lost&&waiting)waiting=false;
       if(lost&&!waiting){gaps++;waiting=true}
       samples++;
@@ -44,7 +45,7 @@ for(let minute=0;minute<60;minute++){
     if(i%120===0){
       camera.aspect=1+t/60000;
       camera.updateProjectionMatrix();
-      view.update(t);
+      assert.deepEqual(view.update(t+latency),motion.read(t+latency));
     }
     frames++;
   }

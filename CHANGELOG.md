@@ -1,3 +1,17 @@
+# 3D Anything 0.3.22
+
+This cumulative release includes the following milestones.
+
+- 0.3.16 handles regular 4 Hz video and jitter without treating each slow frame as a stall.
+- 0.3.17 limits crossing grace to 1.9 seconds since the last live match. Repeated bystanders cannot renew it.
+- 0.3.18 retries immediately when a detector snapshot fails live validation. An explicit selection survives the retry.
+- 0.3.19 adjusts lateral response and velocity smoothing at high frame rates. In the seeded 60 Hz simulation, lag fell from 48 to 44 ms at 0.6 Hz and from 42 to 38 ms at 1.1 Hz. Fast-motion RMS second difference increased slightly from 0.826 to 0.837 mm. These are filter measurements, not physical camera latency.
+- 0.3.20 avoids a separate CPU output image and defers the float map until a non-neutral CPU warp is needed.
+- 0.3.21 adds spatialize().selectTarget(x, y) for local face tracking. See INTEGRATIONS.md for coordinate mapping.
+- 0.3.22 checks SDK motion against the reference filter in a simulated hour at 4, 15, 30, 60 and 120 Hz with delivery delays up to 150 ms.
+
+The standalone HTML and package archives are available as GitHub release assets. No camera footage is included.
+
 # 3D Anything 0.3.15
 
 Cumulative GitHub release. The intermediate milestones below are included in this download.
