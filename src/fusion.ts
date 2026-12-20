@@ -203,7 +203,7 @@ export class FaceLock {
       return null;
     }
     // Reserve the extra relocation sweep for long gaps on slow streams.
-    const sample=this.patch.read(gray,!anchor && gap>=300,this.crowded);
+    const sample=this.patch.read(gray,!anchor && gap>=(this.misses?300:200),this.crowded);
     if(!sample){
       // A detector snapshot alone is not a validated player. Retry at
       // search cadence without losing an explicit selection.

@@ -209,3 +209,89 @@ test('a changing blank occluder cannot delay a displaced return at 6 Hz',()=>{
   const sample=lock.read(portrait(29,0),1002);
   assert.ok(sample&&Math.abs(sample.x*160-109)<.35);
 });
+
+test('slow streams confirm a sudden displacement within two frames without a blank',()=>{
+  let hits=0;
+  for(const dt of [200,250,333])for(const dx of [-40,-28,-18,18,28,40]){
+    const lock=new FaceLock('locked'),box={x:.5,y:47/90,size:.2},g=portrait();
+    lock.observe([box],0,g);lock.observe([box],dt,g);
+    assert.ok(lock.read(g,2*dt));
+    assert.equal(lock.read(portrait(dx,0),3*dt),null);
+    const m=lock.read(portrait(dx+1,0),4*dt);
+    if(m&&Math.abs(m.x*160-81-dx)<.5)hits++;
+  }
+  assert.equal(hits,18);
+});
+
+test('nearby tilted viewer returns after crowd occlusion with no distant search',()=>{
+  let hits=0;
+  for(const t of [9,12,16,19,22,25,29,32]){
+    const p=new Patch(),first=movingFace(0).frame;
+    p.read(first);
+    for(let i=0;i<8;i++)assert.equal(p.read(new Uint8Array(14400),false,true),null);
+    const target=movingFace(t);
+    const dx=Math.round(target.x-80),dy=Math.round(target.y-45);
+    const g=Uint8Array.from(first,(_,i)=>target.frame[i+dx+160*dy]??0);
+    const a=p.read(g,false,true),b=p.read(g,false,true);
+    if(b&&Math.hypot(b.x*160-80,b.y*90-45)<1.5)hits++;
+    if(a)assert.ok(Math.hypot(a.x*160-80,a.y*90-45)<1.5);
+  }
+  assert.equal(hits,8);
+});
+
+test('crowd recovery rejects a different nearby face and retains the returning moving viewer',()=>{
+  let retained=0;
+  for(const start of [10,14,18,22,26]){
+    const p=new Patch();
+    p.read(movingFace(0).frame);
+    const centered=(t,other)=>{
+      const {frame,x,y}=movingFace(t,{other});
+      const offset=Math.round(x-80)+160*Math.round(y-45);
+      return Uint8Array.from(frame,(_,i)=>frame[i+offset]??0);
+    };
+    for(let i=0;i<8;i++)assert.equal(p.read(new Uint8Array(14400),false,true),null);
+    for(let i=0;i<10;i++)assert.equal(p.read(centered(start+i,true),false,true),null);
+    assert.equal(p.read(centered(start,false),false,true),null);
+    for(let i=1;i<=12;i++){
+      const m=p.read(centered(start+i,false),false,true);
+      if(m&&Math.hypot(m.x*160-80,m.y*90-45)<2)retained++;
+    }
+  }
+  assert.equal(retained,60);
+});
+
+test('crowd return tolerates small lateral motion and illumination changes in both directions',()=>{
+  let hits=0;
+  for(const sign of [-1,1])for(const dx of [-5,-3,3,5])for(const t of [12,18,24,30]){
+    const p=new Patch();
+    function scene(i,shift,gain){
+      const {frame,x,y}=movingFace(i);
+      return Uint8Array.from(frame,(_,j)=>{
+        const col=80+sign*(j%160-80-shift)+Math.round(x-80);
+        const row=Math.floor(j/160)+Math.round(y-45);
+        return (frame[row*160+col]??0)*gain+12;
+      });
+    }
+    p.read(scene(0,0,1));
+    for(let i=0;i<8;i++)p.read(new Uint8Array(14400),false,true);
+    p.read(scene(t,dx,.8),false,true);
+    const m=p.read(scene(t+1,dx,.8),false,true);
+    if(m&&Math.hypot(m.x*160-80-dx,m.y*90-45)<2)hits++;
+  }
+  assert.equal(hits,32);
+});
+
+test('moderate lateral jumps need only two good frames and never bypass crowd protection',()=>{
+  let hits=0;
+  for(const dx of [-20,-16,-12,12,16,20]){
+    const p=new Patch(),crowd=new Patch(),g=portrait();
+    p.read(g);crowd.read(g);
+    const first=portrait(dx,0),second=portrait(dx+1,0);
+    assert.equal(p.read(first),null);
+    const m=p.read(second);
+    if(m&&Math.abs(m.x*160-81-dx)<.5)hits++;
+    assert.equal(crowd.read(first,false,true),null);
+    assert.equal(crowd.read(second,false,true),null);
+  }
+  assert.equal(hits,6);
+});

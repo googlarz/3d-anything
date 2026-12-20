@@ -72,6 +72,9 @@ export class Patch {
       if(Math.abs(this.lostPreview[i]-value)>14)changed++;
       this.lostPreview[i++]=value;
     }
+    // Slow video may leave only two frames before expiry. Use the first
+    // for a candidate, still requiring a second frame to confirm a jump.
+    if(earlySearch && !this.lost)return true;
     const age=this.lost-this.lastSweep;
     const returned=this.quietFrame && changed>i*.035;
     this.quietFrame=changed<=i*.035;
@@ -353,6 +356,25 @@ export class Patch {
         match = pending.angle === undefined
           ? this.refine(gray, this.search(gray, pending, 5, 1, pending.scale))
           : this.anchors(gray, pending, true) ?? match;
+      }
+      // A returning viewer may have tilted while occluded. Stay inside
+      // the crowd gate and verify all four corners before confirmation.
+      if(nearbyOnly && this.lost>=3 && match.angle===undefined && match.score<threshold){
+        for(const angle of [-.24,.24]){
+          const candidate=this.search(gray,prev,6,2,prev.scale,angle);
+          if(candidate.score<.52)continue;
+          const verified=this.anchors(gray,{...candidate,angle},true);
+          if(verified){match=verified;break}
+        }
+      }
+      // For a sudden step, try one bounded pass before the periodic
+      // global sweep. A large displacement still needs a second frame.
+      if(!nearbyOnly && !earlySearch && !this.lost && match.angle===undefined && match.score<threshold){
+        const candidate=this.search(gray,prev,20,2,prev.scale);
+        if(candidate.score>.6){
+          const dense=this.refine(gray,this.search(gray,candidate,2,1,prev.scale));
+          if(dense.score>=.9 && this.visible(gray,dense))match=dense;
+        }
       }
       // Full-frame searches are only needed after sustained loss.
       if (!nearbyOnly && match.angle === undefined &&

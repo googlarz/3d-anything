@@ -1,3 +1,10 @@
+# 3D Anything 0.3.25
+
+- Recover a tilted viewer after an occlusion in a crowd using four local template regions and a second confirmation frame. Keep the existing eight-pixel crowd radius on the 160 by 90 tracking image.
+- Start relocation earlier at 3–5 Hz. For moderate single-viewer jumps at normal rates, try a bounded local search before the next full scan.
+- Keep existing lock timeouts and explicit selection after ambiguous crowd loss.
+- The new synthetic cases cover both motion directions, brightness changes, nearby distractors and slow delivery. They do not measure physical camera latency or establish identity.
+
 # 3D Anything 0.3.24
 
 - Keep local tracking near the original viewer when multiple faces are present, avoiding expensive full-frame searches and distant lookalikes.
