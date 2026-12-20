@@ -82,12 +82,18 @@ test('a depth canvas follows its shared controller and stops drawing after dispo
   const read={drawImage(input){this.input=input},clearRect(){},
     getImageData(){return {data:this.input===image?data:new Uint8ClampedArray(16).fill(255)}}};
   document.createElement=()=>({getContext:()=>read});
-  const canvas={getContext:()=>({createImageData:()=>({data:new Uint8ClampedArray(16)}),
+  const canvas={getContext:()=>({createImageData:()=>assert.fail("unexpected third image buffer"),
     putImageData:({data})=>sources.push(data.slice())})};
   const view=depthView(canvas,{image,depth,strength:.25,controller:shared});
   assert.deepEqual(sources[0],data);
   shared.move(.12);
   assert.equal(sources[1][0],100);
+  shared.move(0);
+  assert.deepEqual(sources[2],data);
+  shared.move(-.12);
+  assert.equal(sources[3][8],100);
+  shared.move(-.12);
+  assert.equal(sources.length,4);
   view.dispose();
   assert.equal(shared.live,false);
 });

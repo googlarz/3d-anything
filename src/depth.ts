@@ -54,9 +54,7 @@ export function depthView(canvas:HTMLCanvasElement,options:DepthOptions){
   const depthPixels=read.getImageData(0,0,w,h);
   const pixels=depthPixels.data;
   let gpu=options.renderer==='cpu'||w*h<65536?undefined:depthGPU(w,h,original,depthPixels);
-  const map=new Float32Array(w*h);
-  for(let i=0;i<map.length;i++)map[i]=(pixels[4*i]/255-.5)*(invert?-2:2);
-  const output=ctx.createImageData(w,h);
+  let map:Float32Array|undefined;
   canvas.width=w;canvas.height=h;
   const controller=options.controller??createController(canvas);
   let lastX=NaN,lastY=NaN;
@@ -70,8 +68,18 @@ export function depthView(canvas:HTMLCanvasElement,options:DepthOptions){
       gpu.dispose();
       gpu=undefined;
     }
-    warp(original.data,map,output.data,w,h,dx,dy);
-    ctx!.putImageData(output,0,0);
+    if(dx===0&&dy===0){
+      ctx!.putImageData(original,0,0);
+      return;
+    }
+    // Allocate only on CPU fallback. Once unpacked, the depth snapshot
+    // doubles as output storage and never needs to be uploaded again.
+    if(!map){
+      map=new Float32Array(w*h);
+      for(let i=0;i<map.length;i++)map[i]=(pixels[4*i]/255-.5)*(invert?-2:2);
+    }
+    warp(original.data,map,pixels,w,h,dx,dy);
+    ctx!.putImageData(depthPixels,0,0);
   }
   const off=controller.subscribe(paint);
   return {controller,get renderer(){return gpu?'webgl2':'cpu'},start:controller.start,stop:controller.stop,recenter:controller.recenter,reacquire:controller.reacquire,
