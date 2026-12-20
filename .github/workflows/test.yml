@@ -15,6 +15,7 @@ jobs:
           node-version: 22
       - run: npm ci
       - run: npm test
+      - run: node --expose-gc scripts/session-soak.mjs
       - if: runner.os == 'Linux'
         run: node scripts/check-depth.mjs
       - run: node scripts/packages.mjs
@@ -52,7 +53,7 @@ jobs:
         uses: actions/deploy-pages@v4
   release:
     needs: [verify, publish]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release 3D Anything 0.3.11')
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release 3D Anything 0.3.15')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -66,15 +67,15 @@ jobs:
       - run: |
           npm ci
           npm run build:packages
-          test "$(node -p "require('./package.json').version")" = 0.3.11
+          test "$(node -p "require('./package.json').version")" = 0.3.15
           git diff --exit-code 3D-Anything.html
           mkdir artifacts
           for package in . ./dist/packages/*; do
             npm pack "$package" --pack-destination artifacts
           done
           test "$(ls artifacts/*.tgz | wc -l)" -eq 5
-      - name: Publish verified 0.3.11 artifacts
+      - name: Publish verified 0.3.15 artifacts
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v0.3.11 --target "$GITHUB_SHA" --title "3D Anything 0.3.11" --notes-file CHANGELOG.md 3D-Anything.html artifacts/*.tgz
+          gh release create v0.3.15 --target "$GITHUB_SHA" --title "3D Anything 0.3.15" --notes-file CHANGELOG.md 3D-Anything.html artifacts/*.tgz

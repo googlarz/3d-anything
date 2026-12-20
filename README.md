@@ -1,6 +1,6 @@
-# 3D Anything 0.3.11
+# 3D Anything 0.3.15
 
-[Open live demo](https://googlarz.github.io/3d-anything/) · [Integration examples](INTEGRATIONS.md) · [Download standalone demo](https://github.com/googlarz/3d-anything/releases/download/v0.3.11/3D-Anything.html)
+[Open live demo](https://googlarz.github.io/3d-anything/) · [Integration examples](INTEGRATIONS.md) · [Download standalone demo](https://github.com/googlarz/3d-anything/releases/download/v0.3.15/3D-Anything.html)
 
 A single-viewer head-coupled perspective prototype. Move sideways to reveal surfaces behind an occluder. Objects on the physical screen plane stay fixed. Both eyes see the same image.
 
@@ -58,3 +58,7 @@ The framework is MIT licensed. The embedded OpenCV cascade has its own terms in 
 ### Low-frame-rate checks
 
 Run `node scripts/worker-soak.mjs 90 15 dim` after building to exercise the detector at 15 samples per second with a simulated 60 Hz display, periodic occlusions, 48% brightness and seeded grayscale noise. The input is a generated test pattern. The valid count includes initial acquisition and returns in the visible-frame denominator. Use `npm run bench` to measure the filter separately. Its reported phase delay excludes exposure, detection, drawing and display latency.
+
+### Session stability
+
+After building, run `node --expose-gc scripts/session-soak.mjs` to simulate 60 one-minute sessions at 120 Hz display cadence with varying input rates, delivery delays and interruptions. CI checks finite output, motion after gaps, projection restoration and an 8 MiB retained V8 heap growth budget after warmup. This accelerated test excludes webcam, worker, GPU and native allocations. The real-time synthetic tests remain available separately.

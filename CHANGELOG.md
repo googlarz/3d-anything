@@ -1,3 +1,12 @@
+# 3D Anything 0.3.15
+
+Cumulative GitHub release. The intermediate milestones below are included in this download.
+
+- 0.3.12 keeps explicit Player Lock selections until live validation and allows confirmation of large movements at 4 Hz.
+- 0.3.13 uses source proportions for face selection, matching and vertical seed placement. Rotation discards stale geometry.
+- 0.3.14 adapts prediction decay to measured delivery delay. External trackers can pass an optional arrival timestamp.
+- 0.3.15 runs a simulated hour of motion, interrupted input, projection restoration and heap checks in CI. These tests do not measure physical camera latency.
+
 # 3D Anything 0.3.11
 
 - Isolate SDK status callback exceptions and report them via onError without disabling face tracking. Release the raw detector worker if its initial notification fails.
