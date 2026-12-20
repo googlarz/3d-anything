@@ -95,3 +95,18 @@ test('moving fallback rejects sparse hits but recovers at both low and high rate
     assert.equal(m.ready,true);
   }
 });
+
+test('stable 4 Hz calibration tolerates timestamp jitter without accepting long stalls',()=>{
+  for(const period of [250,250.1,260,275,276]){
+    const m=new Motion(9/16,true);
+    for(let i=0;i<5;i++)m.push(face,i*period);
+    assert.equal(m.ready,false);
+    m.push(face,5*period);
+    assert.equal(m.ready,period<=275,'period '+period);
+  }
+  const interrupted=new Motion(9/16,true);
+  for(let i=0;i<5;i++)interrupted.push(face,i*260);
+  interrupted.push(null,1150);
+  interrupted.push(face,1300);
+  assert.equal(interrupted.ready,false);
+});

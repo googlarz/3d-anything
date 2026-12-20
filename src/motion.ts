@@ -121,7 +121,7 @@ export class Motion {
         if(!tail||nowMs-tail.at>=8)this.initial.push({x,y,span,at:nowMs});
       }
       const first = this.candidates[0];
-      if (!first || nowMs - this.seen > 250 ||
+      if (!first || nowMs - this.seen > (this.continuous ? 275 : 250) ||
           Math.hypot(x - first.x, y - first.y) > 0.025 ||
           Math.abs(span / first.span - 1) > 0.10) {
         this.candidates = [];
