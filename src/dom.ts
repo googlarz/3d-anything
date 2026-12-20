@@ -69,7 +69,7 @@ export function createController(surface:HTMLElement, onError?:(error:Error)=>vo
       async function open(){
         try{
           const video=document.createElement('video');
-          await startBrowser((s,time)=>motion.push(s&&{...s,span:.115},time),
+          await startBrowser((s,time)=>motion.push(s&&{...s,span:.115},time,performance.now()),
             error=>{if(session===owner){stop();onError?.(error)}},owner.signal,undefined,
             {video,tracking,targetPolicy,onAspect:ratio=>{motion=new Motion(ratio,true)},local:true,faceLock:true,automatic:true,onFallback:()=>motion.reset(),notify(){}});
           if(owner.signal.aborted)throw new DOMException("Camera start cancelled","AbortError");

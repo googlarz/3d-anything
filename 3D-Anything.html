@@ -1067,6 +1067,7 @@ class Motion {
     eye = home;
     period = 1000 / 30;
     sampleInterval = 0;
+    delay = 0;
     speed = { x: 0, y: 0 };
     candidate;
     lastRaw;
@@ -1100,11 +1101,13 @@ class Motion {
         this.eye = home;
         this.period = 1000 / 30;
         this.sampleInterval = 0;
+        this.delay = 0;
         this.speed = { x: 0, y: 0 };
         this.candidate = this.lastRaw = undefined;
         this.recovery = 0;
     }
-    push(sample, nowMs) {
+    /** Capture time and optional arrival time must use the same monotonic clock. */
+    push(sample, nowMs, arrivalMs = nowMs) {
         if (!Number.isFinite(nowMs) || nowMs <= this.latest)
             return;
         const interval = nowMs - this.latest;
@@ -1114,6 +1117,7 @@ class Motion {
         this.latest = nowMs;
         if (!sample || !(sample.x >= 0 && sample.x <= 1 && sample.y >= 0 && sample.y <= 1 &&
             sample.span >= 0.025 && sample.span <= 0.6 && Math.abs(sample.yaw) <= 0.85)) {
+            this.delay = 0;
             this.candidates = [];
             this.candidate = undefined;
             if (!this.baseline)
@@ -1190,6 +1194,11 @@ class Motion {
                 }
                 this.recovery = nowMs + 155;
             }
+            // Require sustained delay. Drop compensation immediately on recovery,
+            // invalid clocks or faster delivery so a single late frame cannot steer.
+            const latency = arrivalMs - nowMs;
+            this.delay = gap > 90 || nowMs < this.recovery || !(latency >= 0 && latency <= 220)
+                ? 0 : Math.min(latency, mix(this.delay, Math.min(80, latency), .2));
             this.lastRaw = { x, y, span };
             this.candidate = undefined;
             if (gap > 160)
@@ -1240,11 +1249,14 @@ class Motion {
         if (!this.continuous || !this.ready || !Number.isFinite(nowMs))
             return p;
         // Bridge the interval between samples. Stop predicting on stale input.
-        const age = clamp(nowMs - this.seen, 0, 120);
+        const elapsed = Math.max(0, nowMs - this.seen);
+        const compensation = Math.min(this.delay, elapsed);
+        const age = clamp(elapsed - compensation, 0, 120);
         const extra = clamp(this.period - 42, 0, 14);
         // Compensate for display smoothing only on regular, moving tracks.
         const boost = clamp((41 - this.period) / 8, 0, 1) * 8;
-        const lead = Math.min(38 + extra, age + 9 + boost * clamp((38 - age) / 12, 0, 1)) * clamp((120 - age) / (72 - extra), 0, 1);
+        const lead = Math.min(38 + extra, elapsed + 9 + boost * clamp((38 - elapsed) / 12, 0, 1))
+            * clamp((120 - age) / (72 - extra), 0, 1);
         const factor = Math.min(1, Math.hypot(this.speed.x, this.speed.y) / .00005);
         p.x += clamp(this.speed.x * lead * factor, -.0285, .0285);
         p.y += clamp(this.speed.y * lead * factor, -.0285, .0285);
@@ -1829,7 +1841,7 @@ function spatialize(options) {
                     motion = setup();
                     await (0, browser_js_1.startBrowser)((sample, time) => {
                         const fixedDepth = (manual || options.calibration === false) && mode !== 'mediapipe' && !options.trackDepth;
-                        motion.push(sample && fixedDepth ? { ...sample, span: .115 } : sample, time);
+                        motion.push(sample && fixedDepth ? { ...sample, span: .115 } : sample, time, performance.now());
                     }, err => {
                         if (stream === session) {
                             stop();
@@ -1855,7 +1867,7 @@ function spatialize(options) {
             open().then(resolve, reject);
             return pending;
         },
-        push(sample, now = performance.now()) { check(); motion.push(sample, now); },
+        push(sample, now = performance.now(), arrival = now) { check(); motion.push(sample, now, arrival); },
         update(now = performance.now()) {
             check();
             const goal = motion.read(now);
@@ -2747,7 +2759,7 @@ function defineThreeDAnything() {
                 if (session.signal.aborted)
                     return;
                 // Keep depth fixed, as changes to patch scale can also indicate head rotation.
-                this.motion.push(sample && { ...sample, span: .115 }, time);
+                this.motion.push(sample && { ...sample, span: .115 }, time, performance.now());
                 if (this.motion.ready && this.status.textContent !== 'Camera on · local motion') {
                     this.status.textContent = 'Camera on · local motion';
                 }
@@ -3693,7 +3705,7 @@ button.onclick = async () => {
         }
         else if (time - lastFace > 140)
             guide.classList.remove('locked');
-        motion.push(s && ui.local && !ui.faceLock && !depth.checked ? { ...s, span: .115 } : s, frameTime ?? time);
+        motion.push(s && ui.local && !ui.faceLock && !depth.checked ? { ...s, span: .115 } : s, frameTime ?? time, time);
         if (motion.ready && !ready) {
             ready = true;
             hint.textContent = ui.faceLock ? 'Move left or right to explore. Click a face in the preview to select it.' :

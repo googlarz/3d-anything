@@ -359,7 +359,7 @@ button.onclick=async()=>{
         guide.classList.add('locked');
       }
     }else if(time-lastFace>140)guide.classList.remove('locked');
-    motion.push(s&&ui.local&&!ui.faceLock&&!depth.checked?{...s,span:.115}:s,frameTime??time);
+    motion.push(s&&ui.local&&!ui.faceLock&&!depth.checked?{...s,span:.115}:s,frameTime??time,time);
     if(motion.ready&&!ready){
       ready=true;
       hint.textContent=ui.faceLock?'Move left or right to explore. Click a face in the preview to select it.':

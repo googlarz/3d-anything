@@ -34,6 +34,7 @@ export class Motion {
 
   private period=1000/30;
   private sampleInterval=0;
+  private delay=0;
   private speed={x:0,y:0};
   private candidate?: {x:number;y:number;span:number;at:number};
   private lastRaw?: {x:number;y:number;span:number};
@@ -71,12 +72,14 @@ export class Motion {
     this.eye = home;
     this.period=1000/30;
     this.sampleInterval=0;
+    this.delay=0;
     this.speed={x:0,y:0};
     this.candidate=this.lastRaw=undefined;
     this.recovery=0;
   }
 
-  push(sample: Sample | null, nowMs: number): void {
+  /** Capture time and optional arrival time must use the same monotonic clock. */
+  push(sample: Sample | null, nowMs: number, arrivalMs=nowMs): void {
     if (!Number.isFinite(nowMs) || nowMs <= this.latest) return;
     const interval=nowMs-this.latest;
     const priorInterval=this.sampleInterval;
@@ -84,6 +87,7 @@ export class Motion {
     this.latest = nowMs;
     if (!sample || !(sample.x >= 0 && sample.x <= 1 && sample.y >= 0 && sample.y <= 1 &&
         sample.span >= 0.025 && sample.span <= 0.6 && Math.abs(sample.yaw) <= 0.85)) {
+      this.delay=0;
       this.candidates = [];
       this.candidate=undefined;
       if(!this.baseline)this.calibrationMisses++;
@@ -159,6 +163,11 @@ export class Motion {
         }
         this.recovery=nowMs+155;
       }
+      // Require sustained delay. Drop compensation immediately on recovery,
+      // invalid clocks or faster delivery so a single late frame cannot steer.
+      const latency=arrivalMs-nowMs;
+      this.delay=gap>90||nowMs<this.recovery||!(latency>=0&&latency<=220)
+        ? 0 : Math.min(latency,mix(this.delay,Math.min(80,latency),.2));
       this.lastRaw={x,y,span};
       this.candidate=undefined;
       if(gap>160)this.recovery=nowMs+155;
@@ -206,11 +215,14 @@ export class Motion {
     const p=this.held(nowMs);
     if(!this.continuous||!this.ready||!Number.isFinite(nowMs))return p;
     // Bridge the interval between samples. Stop predicting on stale input.
-    const age=clamp(nowMs-this.seen,0,120);
+    const elapsed=Math.max(0,nowMs-this.seen);
+    const compensation=Math.min(this.delay,elapsed);
+    const age=clamp(elapsed-compensation,0,120);
     const extra=clamp(this.period-42,0,14);
     // Compensate for display smoothing only on regular, moving tracks.
     const boost=clamp((41-this.period)/8,0,1)*8;
-    const lead=Math.min(38+extra,age+9+boost*clamp((38-age)/12,0,1))*clamp((120-age)/(72-extra),0,1);
+    const lead=Math.min(38+extra,elapsed+9+boost*clamp((38-elapsed)/12,0,1))
+      *clamp((120-age)/(72-extra),0,1);
     const factor=Math.min(1,Math.hypot(this.speed.x,this.speed.y)/.00005);
     p.x+=clamp(this.speed.x*lead*factor,-.0285,.0285);
     p.y+=clamp(this.speed.y*lead*factor,-.0285,.0285);

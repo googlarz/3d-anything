@@ -422,3 +422,20 @@ test('rotation discards pending detections and does not revive a locked player',
   assert.ok(lock.requiresSelection);
   assert.equal(lock.read(g,120),null);
 });
+
+test('arrival-aware prediction reduces lag without extrapolating frozen input',()=>{
+  for(const hz of [15,30,60]){
+    const plain=run(true,hz,.6,0,1.15,100,false);
+    const adaptive=run(true,hz,.6,0,1.15,100,true);
+    assert.ok(adaptive.lagMs<=plain.lagMs-20);
+    assert.ok(adaptive.rmseMM<2);
+    assert.deepEqual(run(true,hz,.6,0,1.15,0,true),run(true,hz,.6,0,1.15));
+  }
+  const m=new Motion(9/16,true);
+  for(let i=0;i<60;i++)m.push({...base,x:.5-.003*Math.max(0,i-20)},i*33,i*33+100);
+  const last=59*33;
+  assert.ok(m.read(last+100).x>m.read(last+200).x);
+  assert.deepEqual(m.read(last+200),m.read(last+500));
+  m.reset();
+  assert.deepEqual(m.read(0),{x:0,y:0,z:.6});
+});

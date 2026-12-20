@@ -73,7 +73,7 @@ export function spatialize(options:SpatialOptions){
           motion=setup();
           await startBrowser((sample,time)=>{
             const fixedDepth=(manual||options.calibration===false)&&mode!=='mediapipe'&&!options.trackDepth;
-            motion.push(sample && fixedDepth?{...sample,span:.115}:sample,time);
+            motion.push(sample && fixedDepth?{...sample,span:.115}:sample,time,performance.now());
           },err=>{
             if(stream===session){stop();options.onError?.(err)}
           },session.signal,options.assets,{
@@ -87,7 +87,7 @@ export function spatialize(options:SpatialOptions){
       open().then(resolve,reject);
       return pending;
     },
-    push(sample:Sample|null,now=performance.now()){check();motion.push(sample,now)},
+    push(sample:Sample|null,now=performance.now(),arrival=now){check();motion.push(sample,now,arrival)},
     update(now=performance.now()){
       check();
       const goal=motion.read(now);

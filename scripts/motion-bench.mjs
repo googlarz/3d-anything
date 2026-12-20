@@ -1,7 +1,7 @@
 import {Motion, DisplayMotion} from '../dist/motion.js';
 // Compare presentation paths under a deterministic 60 Hz render clock. No
 // hardware or end-to-end delay is inferred from this filter-only benchmark.
-export function run(continuous,Hz=30,frequency=.6,noise=.0007,smoothing=1){
+export function run(continuous,Hz=30,frequency=.6,noise=.0007,smoothing=1,latency=0,adaptive=false){
   const motion=new Motion(9/16,continuous),display=new DisplayMotion();
   let next=0,seed=43;
   const goal=t=>t<1000?0:.088*Math.sin((t-1000)/1000*frequency*2*Math.PI);
@@ -9,16 +9,17 @@ export function run(continuous,Hz=30,frequency=.6,noise=.0007,smoothing=1){
   const values=[];
   for(let i=0;i<60*15;i++){
     const t=i*1000/60;
-    if(t+.0001>=next){
-      const x=goal(t)+random()*noise;
-      motion.push({x:.5-x*.115/.063,y:.5,span:.115,yaw:0},t);
+    if(t+.0001>=next+latency){
+      const capture=t-latency;
+      const x=goal(capture)+random()*noise;
+      motion.push({x:.5-x*.115/.063,y:.5,span:.115,yaw:0},capture,adaptive?t:capture);
       next+=1000/Hz;
     }
     const p=display.step(motion.read(t),t,smoothing);
     values.push(p.x);
   }
   let best=Infinity,lag=0;
-  for(let delay=0;delay<=240;delay++){
+  for(let delay=0;delay<=400;delay++){
     let sq=0;
     for(let i=120;i<values.length;i++)sq+=(goal(i*1000/60-delay)-values[i])**2;
     if(sq<best){best=sq;lag=delay}

@@ -258,7 +258,7 @@ export function defineThreeDAnything(): void {
       this.starting = startBrowser((sample,time) => {
         if (session.signal.aborted) return;
         // Keep depth fixed, as changes to patch scale can also indicate head rotation.
-        this.motion.push(sample && { ...sample, span: .115 }, time);
+        this.motion.push(sample && { ...sample, span: .115 }, time, performance.now());
         if (this.motion.ready && this.status.textContent !== 'Camera on · local motion') {
           this.status.textContent = 'Camera on · local motion';
         }
