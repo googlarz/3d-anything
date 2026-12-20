@@ -52,3 +52,7 @@ For custom input, omit start() and feed view.push({x,y,span,yaw}, performance.no
 Run `npm run bench` to compare filters with generated 15–60 Hz measurements and 60 Hz presentation. Lag is the best-fit phase delay on a sinusoid. Roughness is RMS second difference in millimetres. Neither result measures the webcam or GPU. Run `node scripts/soak.mjs 60` after building for a one-minute generated patch test. Run `node scripts/worker-soak.mjs 60` to exercise the actual detector bundle on a Node worker with a procedural face and periodic occlusion. Its miss count includes initial acquisition and returns.
 
 The framework is MIT licensed. The embedded OpenCV cascade has its own terms in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES).
+
+### Low-frame-rate checks
+
+Run `node scripts/worker-soak.mjs 90 15 dim` after building to exercise the detector at 15 samples per second with a simulated 60 Hz display, periodic occlusions, 48% brightness and seeded grayscale noise. The input is a generated test pattern. The valid count includes initial acquisition and returns in the visible-frame denominator. Use `npm run bench` to measure the filter separately. Its reported phase delay excludes exposure, detection, drawing and display latency.

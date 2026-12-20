@@ -23,6 +23,7 @@ export class Motion {
   private seen = -Infinity;
   private eye = home;
 
+  private period=1000/30;
   private speed={x:0,y:0};
   private candidate?: {x:number;y:number;span:number;at:number};
   private lastRaw?: {x:number;y:number;span:number};
@@ -43,6 +44,7 @@ export class Motion {
     this.latest = this.seen = -Infinity;
     this.initial=[];
     this.eye = home;
+    this.period=1000/30;
     this.speed={x:0,y:0};
     this.candidate=this.lastRaw=undefined;
     this.recovery=0;
@@ -137,12 +139,20 @@ export class Motion {
       z: follow(prior.z, clamp(home.z * this.baseline.span / span, 0.28, 1.2), 0.9),
     };
     if(this.continuous){
+      // A missed frame should not immediately change the prediction window.
+      if(gap>=8 && gap<=90)this.period=mix(this.period,gap,.2);
       for(const axis of ['x','y'] as const){
         const delta=this.eye[axis]-prior[axis];
         const speed=delta/Math.max(1,gap);
         const old=this.speed[axis];
-        this.speed[axis]=gap>90||nowMs<this.recovery||speed*old<0
-          ? 0 : mix(old,clamp(speed,-.00075,.00075),.7);
+        // At low camera rates account for acceleration, but never amplify
+        // small stationary noise or extrapolate a change of direction.
+        const slow=clamp((this.period-42)/22,0,1);
+        const moving=clamp(Math.abs(speed)/.00006,0,1);
+        const gain=.7+.55*slow*moving;
+        const estimate=mix(old,clamp(speed,-.00075,.00075),gain);
+        this.speed[axis]=gap>90||nowMs<this.recovery||speed*old<0||estimate*speed<0
+          ? 0 : clamp(estimate,-.00075,.00075);
       }
     }
     this.seen = nowMs;
@@ -153,10 +163,11 @@ export class Motion {
     if(!this.continuous||!this.ready||!Number.isFinite(nowMs))return p;
     // Bridge the interval between samples. Stop predicting on stale input.
     const age=clamp(nowMs-this.seen,0,120);
-    const lead=Math.min(38,age+9)*clamp((120-age)/72,0,1);
+    const extra=clamp(this.period-42,0,14);
+    const lead=Math.min(38+extra,age+9)*clamp((120-age)/(72-extra),0,1);
     const factor=Math.min(1,Math.hypot(this.speed.x,this.speed.y)/.00005);
-    p.x+=this.speed.x*lead*factor;
-    p.y+=this.speed.y*lead*factor;
+    p.x+=clamp(this.speed.x*lead*factor,-.0285,.0285);
+    p.y+=clamp(this.speed.y*lead*factor,-.0285,.0285);
     return p;
   }
 

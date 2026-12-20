@@ -186,3 +186,32 @@ test('a detector crash retries once, ignores retired callbacks and stops on a re
   assert.equal(workers.length,2);
   assert.equal(workers[1].stops,1);
 });
+
+test('15 Hz prediction reduces between-frame steps while keeping noise and lag bounded',()=>{
+  const still=run(true,15,0,.0007,1.15);
+  assert.ok(still.roughnessMM<.01);
+  const slow=run(true,15,.6,.0007,1.15);
+  assert.ok(slow.roughnessMM<.50 && slow.lagMs<=46 && slow.rmseMM<1.35);
+  const fast=run(true,15,1.1,.0007,1.15);
+  assert.ok(fast.roughnessMM<1.45 && fast.lagMs<=46 && fast.rmseMM<2.7);
+});
+
+test('low frame rate prediction remains bounded and expires after a sudden stop',()=>{
+  const m=new Motion(9/16,true),display=new DisplayMotion();
+  let largest=0;
+  for(let i=0;i<180;i++){
+    const t=i*1000/60;
+    if(i%4===0){
+      const x=.02*Math.min(6,Math.max(0,i/4-15));
+      m.push({...base,x:.5-x*base.span/.063},t);
+    }
+    const p=display.step(m.read(t),t,1.15);
+    largest=Math.max(largest,p.x);
+  }
+  assert.ok(largest<.13 && largest>=.119);
+  assert.ok(Math.abs(m.read(3100).x-.12)<.001);
+  assert.deepEqual(m.read(3100),m.read(3350));
+  assert.equal(m.read(5000).x,0);
+  m.reset();
+  assert.equal(m.read(5100).x,0);
+});
