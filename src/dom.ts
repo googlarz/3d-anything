@@ -32,10 +32,11 @@ export function createController(surface:HTMLElement, onError?:(error:Error)=>vo
     wake();
   }
   function center(){pointer=origin();wake()}
+  let controls:Parameters<typeof startBrowser>[4];
   let starting:Promise<void>|undefined;
   function stop(){
     const previous=session;
-    starting=undefined;session=undefined;
+    starting=undefined;session=undefined;controls=undefined;
     motion.reset();center();
     previous?.abort();
   }
@@ -53,6 +54,18 @@ export function createController(surface:HTMLElement, onError?:(error:Error)=>vo
     get confidence(){return tracking.confidence},
     onTrackingChange:tracking.onTrackingChange,
     reacquire(){check();motion.reset();tracking.reacquire()},
+    /** Choose an unmirrored normalized region without reopening the stream. */
+    selectTarget(x:number,y:number){
+      check();
+      if(!Number.isFinite(x)||!Number.isFinite(y)||x<0||x>1||y<0||y>1)
+        throw RangeError('Expected normalized video coordinates');
+      if(!controls?.choose||tracking.trackingMode!=='face')return false;
+      motion.reset();
+      display.reset();
+      eye=origin();
+      controls.choose(x,y);
+      return true;
+    },
     get eye(){return {...eye}},
     get active(){return !!session},
     subscribe(fn:(eye:View)=>void){
@@ -76,7 +89,7 @@ export function createController(surface:HTMLElement, onError?:(error:Error)=>vo
           const video=document.createElement('video');
           await startBrowser((s,time)=>motion.push(s&&{...s,span:.115},time,performance.now()),
             error=>{if(session===owner){stop();onError?.(error)}},owner.signal,undefined,
-            {video,tracking,targetPolicy,onAspect:ratio=>{motion=new Motion(ratio,true)},local:true,faceLock:true,automatic:true,onFallback:()=>motion.reset(),notify(){}});
+            controls={video,tracking,targetPolicy,onAspect:ratio=>{motion=new Motion(ratio,true)},local:true,faceLock:true,automatic:true,onFallback:()=>motion.reset(),notify(){}});
           if(owner.signal.aborted)throw new DOMException("Camera start cancelled","AbortError");
           wake();
         }catch(error){if(session===owner)stop();throw error}

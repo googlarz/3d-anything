@@ -220,3 +220,23 @@ for(const mode of ['sdk','dom']){
     assert.deepEqual(tracks.map(track=>track.stops),[1,1,1]);
   });
 }
+
+test('shared controller can select a locked target on the existing stream',async t=>{
+  const {tracks}=simulatedCapture(t);
+  const c=createController(new EventTarget(),undefined,'locked');
+  t.after(()=>c.dispose());
+  assert.equal(c.selectTarget(.5,.5),false);
+  await c.start();
+  assert.throws(()=>c.selectTarget(NaN,.3),RangeError);
+  assert.throws(()=>c.selectTarget(.4,1.1),RangeError);
+  const states=[];
+  c.onTrackingChange(s=>states.push(s.status));
+  assert.equal(c.selectTarget(.3,.4),true);
+  assert.deepEqual(states,['searching','searching']);
+  assert.deepEqual(tracks.map(track=>track.stops),[0]);
+  c.stop();
+  assert.equal(c.selectTarget(.4,.5),false);
+  assert.equal(tracks[0].stops,1);
+  c.dispose();
+  assert.throws(()=>c.selectTarget(.5,.5),/disposed/);
+});

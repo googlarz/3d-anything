@@ -127,6 +127,8 @@ const view = spatialize({camera, width: .52, height: .30,
 retryButton.onclick = () => view.reacquire();
 ```
 
+Use `controller.selectTarget(x, y)` to choose a face on the existing stream from DOM, depth or Fiber. Coordinates are normalized and unmirrored (use `1 - x` for a mirrored preview). A true result accepts the selection and resets calibration. Wait for tracking to confirm the match. Returns false outside local face mode or while stopped.
+
 For shared DOM, React, depth and Fiber use `createController(surface, onError, 'locked')`. After the first successful match, locked mode requires explicit reacquisition if the original template expires or the video changes aspect. It disables automatic fallback to manual texture tracking. The standalone Player lock option also lets you click a new target or press R. This tracks visual continuity only. Similar images can match, and the score does not establish identity.
 
 The SDK stops its camera when the document becomes hidden. Start it again explicitly. Calls during startup share the same outcome. For browser capture the second sample callback argument is capture time in milliseconds when available, otherwise callback arrival time. Use the performance.now() time domain for rendering. Duplicate, reversed and over-220 ms old source frames are skipped. Acquisition tolerates capture intervals up to 375 ms, including 3 Hz video with jitter. The interval between frames and the age of an individual frame at delivery are separate limits.

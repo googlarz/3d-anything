@@ -404,7 +404,7 @@ async function playerRig(t){
     constructor(){workers.push(this)}
     terminate(){this.closed=true}
     postMessage({time}){
-      jobs.push((x=.5)=>this.onmessage({data:{time,faces:[{x,y:.5,size:.16}]}}));
+      jobs.push((x=.5,...others)=>this.onmessage({data:{time,faces:[x,...others].map(x=>({x,y:.5,size:.16}))}}));
     }
   });
   const state=new TrackingController();
@@ -560,3 +560,29 @@ test('rotation clears locked confidence immediately and waits for selection',asy
   r.frame();r.jobs.shift()();r.frame();r.jobs.shift()();r.frame();
   assert.equal(r.state.status,'tracking');
 });
+
+for(const crowd of [false,true]){
+  test('expired player lock waits for selection without another scan, crowd='+crowd,async t=>{
+    const r=await playerRig(t);
+    function acquire(){
+      r.frame();r.jobs.shift()();
+      r.frame();r.jobs.shift()();
+      r.frame();
+      assert.equal(r.state.status,'tracking');
+    }
+    acquire();
+    if(crowd){
+      r.frame(350);
+      r.jobs.shift()(.47,.53);
+    }
+    r.frame(crowd?1901:701);
+    assert.equal(r.state.status,'lost');
+    assert.equal(r.state.confidence,null);
+    r.frame();
+    assert.equal(r.state.status,'lost');
+    assert.equal(r.jobs.length,0);
+    r.ui.choose(.5,.5);
+    acquire();
+    assert.equal(r.workers.length,1);
+  });
+}

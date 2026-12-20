@@ -42,6 +42,7 @@ export class FaceLock {
   private period=1000/30;
   get quality(){return this.patch?.quality??null}
   get hint(){
+    if(this.requiresSelection)return undefined;
     if(this.ambiguous||this.tied)return 'ambiguous' as const;
     if(this.pending)return 'confirming' as const;
     return undefined;
@@ -339,6 +340,8 @@ export function cameraReader(emit:(value:Sample|null)=>void,notify:(message:stri
       for(let i=0;i<gray.length;i++)raw[i]=(data[4*i]+2*data[4*i+1]+data[4*i+2])/4;
       liftShadows(denoise(raw,160,90,gray));
       const sample=lock.read(gray,frameTime);
+      // The current frame can expire a locked template during read().
+      if(lock.requiresSelection){emit(null);return}
       // Switch to the acquisition cadence as soon as the patch is lost,
       // even if the next periodic validation is still hundreds of ms away.
       if(!busy && frameTime-capturedAt>=budget.interval(lock.detectionInterval)){
