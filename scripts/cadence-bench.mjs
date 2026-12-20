@@ -34,3 +34,41 @@ export function simulate(hz,delay,phases=100){
 }
 if(process.argv[1]?.endsWith('/cadence-bench.mjs'))
   console.table([0,100].flatMap(delay=>[4,5,6,7,15,24,30,60,90].map(hz=>simulate(hz,delay))));
+
+// Separate stress set: asymmetric sampling, independent transport jitter,
+// reversals and two noise levels. Each configuration reuses the same seed.
+export function stress(hz,frequency,amplitude,noise){
+  let square=0,count=0,maxStep=0,seed=421;
+  const random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296-.5)*2;
+  for(let trial=0;trial<20;trial++){
+    const m=new Motion(9/16,true),d=new DisplayMotion();
+    const goal=t=>t<2500?0:amplitude*Math.sin((t-2500)*2*Math.PI*frequency/1000)*(trial%2?1:-1);
+    let capture=random()*10+10,delay=65,previous=0;
+    for(let f=0;f<600;f++){
+      const now=f*1000/60;
+      while(capture+delay<=now){
+        const x=goal(capture)+noise*random();
+        m.push({x:.5-x*.115/63,y:.5,span:.115,yaw:0},capture,capture+delay);
+        capture+=1000/hz*(1+random()*.099);
+        delay=65+random()*30;
+      }
+      const estimate=d.step(m.read(now),now,1.15).x*1000;
+      if(now>2500){
+        square+=(estimate-goal(now))**2;
+        count++;
+        maxStep=Math.max(maxStep,Math.abs(estimate-previous));
+      }
+      previous=estimate;
+    }
+  }
+  return {hz,frequency,amplitude,noise,rmsMM:Math.sqrt(square/count),maxStepMM:maxStep};
+}
+
+if(process.argv[1]?.endsWith('/cadence-bench.mjs')&&process.argv.includes('--stress')){
+  const rows=[];
+  for(const hz of [4,5,6,7,10,15,24,30,60])
+    for(const frequency of [.2,.4,.7,1.1])
+      for(const amplitude of [20,50,100])
+        for(const noise of [.7,2])rows.push(stress(hz,frequency,amplitude,noise));
+  console.table(rows);
+}

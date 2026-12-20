@@ -66,3 +66,5 @@ After building, run `node --expose-gc scripts/session-soak.mjs` to simulate 60 o
 ### Testing a slow camera against a faster display
 
 After building, run `node scripts/cadence-bench.mjs`. The simulation samples a synthetic lateral trajectory at 4–90 Hz, adds 0.7 mm sinusoidal noise and renders at 60 Hz with either 0 or 100 ms of delivery delay. Each row covers 100 starting phases. RMS and p95 error compare the displayed position with the current target without shifting time to compensate for lag. The last two columns measure frame-to-frame movement, including intended travel. Check both error and peak step because a completely stationary view can score a perfect zero on step size. These results exclude camera optics, detector cost and physical display latency.
+
+Add `--stress` for 216 combinations of capture rate, direction reversal frequency, amplitude and noise. Each runs 20 deterministic trials with ±9.9% capture interval jitter and 35–95 ms delivery delay. These challenging cases include motions too fast to follow accurately at 4–6 Hz. Compare identical configurations across revisions, especially at reversals.

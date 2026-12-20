@@ -179,7 +179,10 @@ export class Motion {
       // Keep isolated spikes, depth and the first frame after loss bounded.
       if(gap>160){
         if(regularSlow&&this.priorRaw){
-          const agrees=(a:number,b:number)=>Math.abs(a)>.005&&a*b>0&&Math.abs(b)<=2*Math.abs(a);
+          // Compare travel over equal time spans. Same direction alone
+          // can be misleading around a rapid reversal at low sample rates.
+          const agrees=(a:number,b:number)=>Math.abs(a)>.012&&a*b>0&&
+            Math.abs(b)>=.021&&Math.abs(b)<=.042&&Math.abs(b-a*gap/priorInterval)<=.012;
           slowX=agrees(last.x-this.priorRaw.x,x-last.x);
           slowY=agrees(last.y-this.priorRaw.y,y-last.y);
         }
@@ -232,7 +235,10 @@ export class Motion {
     // Present larger low-rate steps progressively from delivery time.
     // The full 42 mm step settles in 125 ms, before the next slow sample.
     this.glide=regularSlow?{
-      x:this.eye.x-prior.x,y:this.eye.y-prior.y,
+      // Keep a fifth of short, unconfirmed corrections immediate so a
+      // reversal is not delayed as much as an extended travel step.
+      x:(slowX?1:.8)*(this.eye.x-prior.x),
+      y:(slowY?1:.8)*(this.eye.y-prior.y),
       at:arrivalMs>=nowMs&&arrivalMs-nowMs<=220?arrivalMs:nowMs
     }:undefined;
     this.seen = nowMs;

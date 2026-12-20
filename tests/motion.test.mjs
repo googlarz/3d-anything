@@ -174,7 +174,7 @@ test('sustained motion on one axis cannot unlock a spike on the other',()=>{
   }
 });
 
-import {simulate} from '../scripts/cadence-bench.mjs';
+import {simulate,stress} from '../scripts/cadence-bench.mjs';
 test('60 Hz display bounds both lag-inclusive error and jumps under slow delivery',()=>{
   for(const [hz,limit] of [[4,23],[5,19],[6,16]]){
     for(const delay of [0,100]){
@@ -195,4 +195,11 @@ test('glide starts on delivery, completes before the next slow frame and resets 
   assert.deepEqual(m.read(2825),m.read(2900));
   m.reset();
   assert.deepEqual(m.read(2710),neutral);
+});
+
+test('rapid reversals on a jittery 5 Hz camera do not trigger runaway catch-up',()=>{
+  for(const noise of [.7,2]){
+    const r=stress(5,1.1,50,noise);
+    assert.ok(r.rmsMM<44&&r.maxStepMM<6,JSON.stringify(r));
+  }
 });
