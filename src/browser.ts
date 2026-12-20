@@ -74,7 +74,15 @@ export async function startBrowser(
   let aspect=0;
   let restarting=false;
   let freshness:ReturnType<typeof setTimeout>|undefined;
-  let silenceDeadline=0;
+  let silenceDeadline=0,freshnessDue=0;
+  function scheduleFreshness(deadline:number){
+    // A resumed stream may go quiet again before the old loss timer fires.
+    // Keep an earlier wakeup to avoid replacing a timer on every frame.
+    if(freshness!==undefined&&freshnessDue<=deadline)return;
+    clearTimeout(freshness);
+    freshnessDue=deadline;
+    freshness=setTimeout(checkFreshness,Math.max(1,Math.ceil(deadline-performance.now())));
+  }
   function checkFreshness(){
     freshness=undefined;
     if(stopped||!state||state.lastSeenMs===null)return;
@@ -83,7 +91,7 @@ export async function startBrowser(
     if(now>=silenceDeadline||now>=loss)state.frame(false,now);
     if(!stopped&&state.lastSeenMs!==null&&now<loss){
       const next=now<silenceDeadline?Math.min(silenceDeadline,loss):loss;
-      freshness=setTimeout(checkFreshness,Math.max(1,Math.ceil(next-now)));
+      scheduleFreshness(next);
     }
   }
   function geometry(){
@@ -111,7 +119,7 @@ export async function startBrowser(
     onSample(sample,frameTime);
     if(!stopped&&state){
       state.frame(!!sample,frameTime,face?.quality,face?.hint);
-      if(sample&&!stopped&&freshness===undefined)freshness=setTimeout(checkFreshness,180);
+      if(sample&&!stopped&&state.lastSeenMs!==null)scheduleFreshness(Math.min(silenceDeadline,state.lastSeenMs+701));
     }
   }
   function restart(){

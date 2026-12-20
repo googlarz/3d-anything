@@ -612,3 +612,20 @@ for(const crowd of [false,true]){
     assert.equal(r.workers.length,1);
   });
 }
+
+for(const delay of [0,150,220])test('second stall after a brief recovery at '+delay+' ms delivery delay',async t=>{
+  const {advance,frame,state}=await delayedCapture(t,delay);
+  frame();
+  advance(180);
+  assert.equal(state.status,'recovering');
+  advance(20);frame();
+  advance(249);
+  assert.equal(state.status,'tracking');
+  advance(1);
+  assert.equal(state.status,'recovering');
+  advance(450-delay);
+  assert.equal(state.status,'recovering');
+  advance(1);
+  assert.equal(state.status,'lost');
+  frame();
+});
