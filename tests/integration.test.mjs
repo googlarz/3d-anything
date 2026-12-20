@@ -261,3 +261,25 @@ test('locked controller accepts a target from the first face search notification
   c.dispose();
   assert.equal(tracks[0].stops,1);
 });
+
+for(const mode of ['sdk','dom'])for(const pending of [true,false]){
+  test(mode+' pagehide stops capture without visibilitychange, pending='+pending,async t=>{
+    const {tracks}=simulatedCapture(t);
+    const page=document.defaultView=new EventTarget();
+    const view=mode==='sdk'?spatialize({camera:cameraFixture(),width:.5,height:.3})
+      :createController(new EventTarget());
+    try{
+      const started=view.start();
+      if(!pending)await started;
+      page.dispatchEvent(new Event('pagehide'));
+      if(pending)await assert.rejects(started,{name:'AbortError'});
+      assert.equal(view.status,'idle');
+      page.dispatchEvent(new Event('pageshow'));
+      assert.deepEqual(tracks.map(track=>track.stops),[1]);
+      await view.start();
+      assert.equal(view.status,'searching');
+      page.dispatchEvent(new Event('pagehide'));
+      assert.deepEqual(tracks.map(track=>track.stops),[1,1]);
+    }finally{view.dispose()}
+  });
+}

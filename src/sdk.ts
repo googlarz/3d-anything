@@ -76,6 +76,9 @@ export function spatialize(options:SpatialOptions){
           document.addEventListener?.('visibilitychange',()=>{
             if(document.hidden&&stream===session)stop();
           },{signal:session.signal});
+          const page=document.defaultView;
+          page?.addEventListener('pagehide',stop);
+          session.signal.addEventListener('abort',()=>page?.removeEventListener('pagehide',stop),{once:true});
           const video=document.createElement('video');
           const mode=options.tracking??(options.assets?'mediapipe':'auto');
           if(options.targetPolicy==='locked'&&mode!=='face'&&mode!=='auto')

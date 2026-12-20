@@ -86,6 +86,9 @@ export function createController(surface:HTMLElement, onError?:(error:Error)=>vo
       const pending=starting=new Promise<void>((ok,fail)=>{resolve=ok;reject=fail});
       async function open(){
         try{
+          const page=document.defaultView;
+          page?.addEventListener('pagehide',stop);
+          owner.signal.addEventListener('abort',()=>page?.removeEventListener('pagehide',stop),{once:true});
           const video=document.createElement('video');
           await startBrowser((s,time)=>motion.push(s&&{...s,span:.115},time,performance.now()),
             error=>{if(session===owner){stop();onError?.(error)}},owner.signal,undefined,
