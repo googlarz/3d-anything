@@ -1,3 +1,13 @@
+# 3D Anything 0.3.23
+
+- Protect the selected viewer when someone steps in front of them, even if the detector sees only one face. Crossing recovery lasts up to 1.9 seconds from the last match. This uses visual continuity and cannot guarantee identity.
+- Improve slow camera motion, calibration at 3–4 Hz and recovery after a displaced return at 5 Hz. Detect repeated video stalls.
+- Select a viewer with the keyboard in the mirrored preview or with selectTarget on a shared controller. Clear invalid selections on rotation.
+- Stop pending and active SDK capture on pagehide. Restart requires an explicit start.
+- Improve React root changes and shared controller cleanup.
+
+Tracking checks use synthetic input. Physical camera behavior remains unverified.
+
 # 3D Anything 0.3.22
 
 This cumulative release includes the following milestones.
