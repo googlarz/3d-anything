@@ -110,3 +110,66 @@ test('stable 4 Hz calibration tolerates timestamp jitter without accepting long 
   interrupted.push(face,1300);
   assert.equal(interrupted.ready,false);
 });
+
+test('regular slow cameras retain lateral range, but missed frames still limit re-entry',()=>{
+  for(const hz of [4,5,6,7,10,15,30])for(const direction of [-1,1]){
+    const m=new Motion(9/16,true);
+    const at=mm=>({...face,x:.5-direction*mm*face.span/63});
+    for(let i=0;i<=hz*3;i++){
+      const t=i*1000/hz;
+      m.push(at(Math.max(0,t-2000)*.14),t);
+    }
+    const position=m.read(3000).x*direction;
+    assert.ok(position>.135&&position<.145,hz+' Hz: '+position);
+  }
+  for(const gap of [200,250,275,310,500]){
+    for(const missing of [true,false]){
+      const m=new Motion(9/16,true);
+      for(let i=0;i<=30;i++)m.push(face,i*33);
+      if(missing)m.push(null,990+gap/2);
+      m.push({...face,x:.41},990+gap);
+      assert.ok(m.read(990+gap).x<=.021001);
+    }
+  }
+});
+
+test('slow cadence sweep bounds error over 100 phases, including reversals and noise',()=>{
+  for(const hz of [4,5,6]){
+    let square=0,count=0,maxStep=0;
+    for(let i=0;i<100;i++){
+      const m=new Motion(9/16,true);
+      let previous=0;
+      for(let j=0;j<=8*hz;j++){
+        const t=1000*j/hz,phase=i*.06;
+        // Start at neutral in every phase. Units are mm, samples include 0.7 mm noise.
+        const goal=t<2000?0:100*(Math.sin((t-2000)*.0015+phase)-Math.sin(phase));
+        const measured=goal+.7*Math.sin(t*.07+i);
+        m.push({...face,x:.5-measured*.115/63,span:.115},t);
+        const estimate=m.read(t).x*1000;
+        if(t>2000){
+          square+=(estimate-goal)**2;
+          count++;
+          maxStep=Math.max(maxStep,Math.abs(estimate-previous));
+        }
+        previous=estimate;
+      }
+    }
+    const rms=Math.sqrt(square/count);
+    assert.ok(rms<3&&maxStep<=42.001,JSON.stringify({hz,rms,maxStep}));
+  }
+});
+
+test('sustained motion on one axis cannot unlock a spike on the other',()=>{
+  for(const axis of ['x','y']){
+    const other=axis==='x'?'y':'x',m=new Motion(1,true);
+    for(let i=0;i<=8;i++)m.push(face,i*250);
+    m.push({...face,[axis]:.44},2250);
+    assert.ok(m.read(2250)[axis]<=.021001);
+    m.push({...face,[axis]:.38,[other]:.42},2500);
+    const eye=m.read(2500);
+    assert.ok(eye[axis]>.05&&eye[other]<=.021001);
+    m.push(null,2625);
+    m.push({...face,[axis]:.32,[other]:.42},2750);
+    assert.ok(m.read(2750)[axis]-eye[axis]<=.021001);
+  }
+});

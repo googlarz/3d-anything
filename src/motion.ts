@@ -36,6 +36,7 @@ export class Motion {
   private sampleInterval=0;
   private delay=0;
   private speed={x:0,y:0};
+  private priorRaw?: {x:number;y:number;span:number};
   private candidate?: {x:number;y:number;span:number;at:number};
   private lastRaw?: {x:number;y:number;span:number};
   private recovery=0;
@@ -74,7 +75,7 @@ export class Motion {
     this.sampleInterval=0;
     this.delay=0;
     this.speed={x:0,y:0};
-    this.candidate=this.lastRaw=undefined;
+    this.candidate=this.lastRaw=this.priorRaw=undefined;
     this.recovery=0;
   }
 
@@ -148,6 +149,7 @@ export class Motion {
     }
 
     const gap=nowMs-this.seen;
+    let slowX=false,slowY=false;
     if(this.continuous){
       // A single large discontinuity is often a different track. Wait for
       // confirmation instead of moving the scene to a spurious position.
@@ -168,16 +170,27 @@ export class Motion {
       const latency=arrivalMs-nowMs;
       this.delay=gap>90||nowMs<this.recovery||!(latency>=0&&latency<=220)
         ? 0 : Math.min(latency,mix(this.delay,Math.min(80,latency),.2));
+      // At 4–6 Hz a normal frame can be >160 ms apart. Allow a larger
+      // lateral step only after two movements agree on the same axis.
+      // Keep isolated spikes, depth and the first frame after loss bounded.
+      if(gap>160){
+        if(gap===interval&&gap<=275&&Math.abs(gap-priorInterval)<=priorInterval*.25&&this.priorRaw){
+          const agrees=(a:number,b:number)=>Math.abs(a)>.005&&a*b>0&&Math.abs(b)<=2*Math.abs(a);
+          slowX=agrees(last.x-this.priorRaw.x,x-last.x);
+          slowY=agrees(last.y-this.priorRaw.y,y-last.y);
+        }
+        if(!slowX&&!slowY)this.recovery=nowMs+155;
+      }
+      this.priorRaw=gap===interval&&gap<=275?last:undefined;
       this.lastRaw={x,y,span};
       this.candidate=undefined;
-      if(gap>160)this.recovery=nowMs+155;
     }
     const prior = this.held(nowMs);
     const dt = Math.min(nowMs - this.seen, 50);
     // Frequent samples allow a faster positional response. Average their
     // noisier finite differences over more frames before predicting.
     const highRate=clamp((32-this.period)/12,0,1);
-    const follow = (from: number, to: number, speed: number) => {
+    const follow = (from: number, to: number, speed: number, steady=false) => {
       // Damp small jitter, respond faster to large moves, cap single-frame jumps.
       const error = to - from;
       const amplitude=Math.abs(error);
@@ -185,13 +198,14 @@ export class Motion {
         ? (speed<1 ? 105 : 16-6*highRate+64/(1+(amplitude/.005)**2)+94/(1+(amplitude/.0013)**4))
         : 75 - 52 * Math.min(1, Math.abs(error) / 0.03);
       if(nowMs<this.recovery)speed=Math.min(speed,.42);
+      else if(this.continuous&&gap>160)speed=Math.min(speed,steady?.84:.42);
       const step = speed * dt / 1000;
       const quiet=this.continuous?Math.min(1,amplitude/(speed<1 ? .002 : .00085)):1;
       return from + clamp(error * quiet * -Math.expm1(-dt / tau), -step, step);
     };
     this.eye = {
-      x: follow(prior.x, clamp(x - this.baseline.x, -0.35, 0.35), 1.2),
-      y: follow(prior.y, clamp(y - this.baseline.y, -0.25, 0.25), 1.2),
+      x: follow(prior.x, clamp(x - this.baseline.x, -0.35, 0.35), 1.2, slowX),
+      y: follow(prior.y, clamp(y - this.baseline.y, -0.25, 0.25), 1.2, slowY),
       z: follow(prior.z, clamp(this.distance * this.baseline.span / span, 0.28, 1.2), 0.9),
     };
     if(this.continuous){
