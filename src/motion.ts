@@ -36,6 +36,7 @@ export class Motion {
   private sampleInterval=0;
   private delay=0;
   private speed={x:0,y:0};
+  private glide?:{x:number;y:number;at:number};
   private priorRaw?: {x:number;y:number;span:number};
   private candidate?: {x:number;y:number;span:number;at:number};
   private lastRaw?: {x:number;y:number;span:number};
@@ -75,6 +76,7 @@ export class Motion {
     this.sampleInterval=0;
     this.delay=0;
     this.speed={x:0,y:0};
+    this.glide=undefined;
     this.candidate=this.lastRaw=this.priorRaw=undefined;
     this.recovery=0;
   }
@@ -149,6 +151,8 @@ export class Motion {
     }
 
     const gap=nowMs-this.seen;
+    const regularSlow=this.continuous&&gap>160&&gap===interval&&gap<=275&&
+      Math.abs(gap-priorInterval)<=priorInterval*.25;
     let slowX=false,slowY=false;
     if(this.continuous){
       // A single large discontinuity is often a different track. Wait for
@@ -174,7 +178,7 @@ export class Motion {
       // lateral step only after two movements agree on the same axis.
       // Keep isolated spikes, depth and the first frame after loss bounded.
       if(gap>160){
-        if(gap===interval&&gap<=275&&Math.abs(gap-priorInterval)<=priorInterval*.25&&this.priorRaw){
+        if(regularSlow&&this.priorRaw){
           const agrees=(a:number,b:number)=>Math.abs(a)>.005&&a*b>0&&Math.abs(b)<=2*Math.abs(a);
           slowX=agrees(last.x-this.priorRaw.x,x-last.x);
           slowY=agrees(last.y-this.priorRaw.y,y-last.y);
@@ -198,7 +202,7 @@ export class Motion {
         ? (speed<1 ? 105 : 16-6*highRate+64/(1+(amplitude/.005)**2)+94/(1+(amplitude/.0013)**4))
         : 75 - 52 * Math.min(1, Math.abs(error) / 0.03);
       if(nowMs<this.recovery)speed=Math.min(speed,.42);
-      else if(this.continuous&&gap>160)speed=Math.min(speed,steady?.84:.42);
+      else if(this.continuous&&gap>160)speed=Math.min(speed,steady ? .84 : .42);
       const step = speed * dt / 1000;
       const quiet=this.continuous?Math.min(1,amplitude/(speed<1 ? .002 : .00085)):1;
       return from + clamp(error * quiet * -Math.expm1(-dt / tau), -step, step);
@@ -225,12 +229,25 @@ export class Motion {
           ? 0 : clamp(estimate,-.00075,.00075);
       }
     }
+    // Present larger low-rate steps progressively from delivery time.
+    // The full 42 mm step settles in 125 ms, before the next slow sample.
+    this.glide=regularSlow?{
+      x:this.eye.x-prior.x,y:this.eye.y-prior.y,
+      at:arrivalMs>=nowMs&&arrivalMs-nowMs<=220?arrivalMs:nowMs
+    }:undefined;
     this.seen = nowMs;
   }
 
   read(nowMs:number):Eye{
     const p=this.held(nowMs);
     if(!this.continuous||!this.ready||!Number.isFinite(nowMs))return p;
+    if(this.glide){
+      const limit=.012+.00024*Math.max(0,nowMs-this.glide.at);
+      for(const axis of ['x','y'] as const){
+        const delta=this.glide[axis];
+        p[axis]+=clamp(delta,-limit,limit)-delta;
+      }
+    }
     // Bridge the interval between samples. Stop predicting on stale input.
     const elapsed=Math.max(0,nowMs-this.seen);
     const compensation=Math.min(this.delay,elapsed);

@@ -62,3 +62,7 @@ Run `node scripts/worker-soak.mjs 90 15 dim` after building to exercise the dete
 ### Session stability
 
 After building, run `node --expose-gc scripts/session-soak.mjs` to simulate 60 one-minute sessions at 120 Hz display cadence with varying input rates, delivery delays and interruptions. CI checks finite output, motion after gaps, projection restoration and an 8 MiB retained V8 heap growth budget after warmup. This accelerated test excludes webcam, worker, GPU and native allocations. The real-time synthetic tests remain available separately.
+
+### Testing a slow camera against a faster display
+
+After building, run `node scripts/cadence-bench.mjs`. The simulation samples a synthetic lateral trajectory at 4–90 Hz, adds 0.7 mm sinusoidal noise and renders at 60 Hz with either 0 or 100 ms of delivery delay. Each row covers 100 starting phases. RMS and p95 error compare the displayed position with the current target without shifting time to compensate for lag. The last two columns measure frame-to-frame movement, including intended travel. Check both error and peak step because a completely stationary view can score a perfect zero on step size. These results exclude camera optics, detector cost and physical display latency.

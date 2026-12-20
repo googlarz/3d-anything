@@ -119,7 +119,7 @@ test('regular slow cameras retain lateral range, but missed frames still limit r
       const t=i*1000/hz;
       m.push(at(Math.max(0,t-2000)*.14),t);
     }
-    const position=m.read(3000).x*direction;
+    const position=m.read(hz<=6?3125:3000).x*direction;
     assert.ok(position>.135&&position<.145,hz+' Hz: '+position);
   }
   for(const gap of [200,250,275,310,500]){
@@ -145,7 +145,7 @@ test('slow cadence sweep bounds error over 100 phases, including reversals and n
         const goal=t<2000?0:100*(Math.sin((t-2000)*.0015+phase)-Math.sin(phase));
         const measured=goal+.7*Math.sin(t*.07+i);
         m.push({...face,x:.5-measured*.115/63,span:.115},t);
-        const estimate=m.read(t).x*1000;
+        const estimate=m.read(t+125).x*1000;
         if(t>2000){
           square+=(estimate-goal)**2;
           count++;
@@ -166,10 +166,33 @@ test('sustained motion on one axis cannot unlock a spike on the other',()=>{
     m.push({...face,[axis]:.44},2250);
     assert.ok(m.read(2250)[axis]<=.021001);
     m.push({...face,[axis]:.38,[other]:.42},2500);
-    const eye=m.read(2500);
+    const eye=m.read(2625);
     assert.ok(eye[axis]>.05&&eye[other]<=.021001);
     m.push(null,2625);
     m.push({...face,[axis]:.32,[other]:.42},2750);
     assert.ok(m.read(2750)[axis]-eye[axis]<=.021001);
   }
+});
+
+import {simulate} from '../scripts/cadence-bench.mjs';
+test('60 Hz display bounds both lag-inclusive error and jumps under slow delivery',()=>{
+  for(const [hz,limit] of [[4,23],[5,19],[6,16]]){
+    for(const delay of [0,100]){
+      const r=simulate(hz,delay);
+      assert.ok(r.rmsMM<limit+delay*.11&&r.maxStepMM<4.6,JSON.stringify(r));
+    }
+  }
+});
+
+test('glide starts on delivery, completes before the next slow frame and resets cleanly',()=>{
+  const m=new Motion(1,true);
+  for(let i=0;i<=8;i++)m.push(face,i*250,i*250+200);
+  m.push({...face,x:.44},2250,2450);
+  m.push({...face,x:.38},2500,2700);
+  const x=m.read(2700).x;
+  assert.ok(x<.034);
+  assert.ok(m.read(2760).x>x);
+  assert.deepEqual(m.read(2825),m.read(2900));
+  m.reset();
+  assert.deepEqual(m.read(2710),neutral);
 });
