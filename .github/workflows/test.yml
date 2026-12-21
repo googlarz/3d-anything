@@ -15,9 +15,19 @@ jobs:
           node-version: 22
       - run: npm ci
       - run: npm test
+      - run: node scripts/tracking-bench.mjs
+      - if: runner.os == 'Linux' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-sdk
+          overwrite: true
+          path: dist/3d-anything.js
+          if-no-files-found: error
       - run: node --expose-gc scripts/session-soak.mjs
       - if: runner.os == 'Linux'
-        run: node scripts/check-depth.mjs
+        run: |
+          node scripts/check-depth.mjs
+          node scripts/check-demo.mjs
       - run: node scripts/packages.mjs
       - run: git diff --exit-code 3D-Anything.html
       - if: runner.os == 'macOS'
@@ -46,6 +56,10 @@ jobs:
           mkdir site
           cp 3D-Anything.html site/index.html
           cp LICENSE THIRD_PARTY_NOTICES site/
+      - uses: actions/download-artifact@v4
+        with:
+          name: browser-sdk
+          path: site
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
@@ -53,7 +67,7 @@ jobs:
         uses: actions/deploy-pages@v4
   release:
     needs: [verify, publish]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release 3D Anything 0.3.29')
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release 3D Anything 0.3.30')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -67,15 +81,15 @@ jobs:
       - run: |
           npm ci
           npm run build:packages
-          test "$(node -p "require('./package.json').version")" = 0.3.29
+          test "$(node -p "require('./package.json').version")" = 0.3.30
           git diff --exit-code 3D-Anything.html
           mkdir artifacts
           for package in . ./dist/packages/*; do
             npm pack "$package" --pack-destination artifacts
           done
           test "$(ls artifacts/*.tgz | wc -l)" -eq 5
-      - name: Publish verified 0.3.29 artifacts
+      - name: Publish verified 0.3.30 artifacts
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v0.3.29 --target "$GITHUB_SHA" --title "3D Anything 0.3.29" --notes-file CHANGELOG.md 3D-Anything.html artifacts/*.tgz
+          gh release create v0.3.30 --target "$GITHUB_SHA" --title "3D Anything 0.3.30" --notes-file CHANGELOG.md 3D-Anything.html dist/3d-anything.js artifacts/*.tgz

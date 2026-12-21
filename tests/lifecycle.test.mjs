@@ -384,7 +384,7 @@ for(const delay of [0,150,220])test('4 Hz delivery with '+delay+' ms delay disti
 async function playerRig(t){
   let covered=false;
   const {start,ui,video,replace,frames,samples,errors}=fixture(t);
-  const events=new EventTarget(),jobs=[],workers=[];
+  const events=new EventTarget(),jobs=[],workers=[],regions=[];
   let now=100;
   replace('performance',{now:()=>now});
   Object.assign(video,{videoWidth:640,videoHeight:360,
@@ -405,7 +405,8 @@ async function playerRig(t){
   replace('Worker',class{
     constructor(){workers.push(this)}
     terminate(){this.closed=true}
-    postMessage({time}){
+    postMessage({time,region}){
+      regions.push(region);
       jobs.push((x=.5,...others)=>this.onmessage({data:{time,faces:[x,...others].map(x=>({x,y:.5,size:.16}))}}));
     }
   });
@@ -413,7 +414,7 @@ async function playerRig(t){
   Object.assign(ui,{tracking:state,targetPolicy:'locked',faceLock:true});
   const session=start(camera());
   await session.pending;
-  return {ui,state,workers,jobs,samples,errors,session,
+  return {ui,state,workers,jobs,samples,errors,session,regions,
     cover(value){covered=value},
     rotate(){
       [video.videoWidth,video.videoHeight]=[video.videoHeight,video.videoWidth];
@@ -741,4 +742,18 @@ for(const late of [false,true])test('blank interrupts confirmation and allows im
   r.jobs.shift()();
   r.frame(33);
   assert.equal(r.state.status,'tracking');
+});
+
+test('healthy follow alternates focused and full scans and crowds disable focus',async t=>{
+  const r=await playerRig(t);
+  r.frame();r.jobs.shift()();
+  r.frame();r.jobs.shift()();
+  r.frame();
+  r.frame(240);r.jobs.shift()();
+  assert.ok(r.regions.at(-1));
+  r.frame(340);r.jobs.shift()(.5,.8);
+  assert.equal(r.regions.at(-1),undefined);
+  r.frame(340);
+  assert.equal(r.jobs.length,1);
+  assert.equal(r.regions.at(-1),undefined);
 });

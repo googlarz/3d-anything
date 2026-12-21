@@ -1,6 +1,6 @@
 # 3D Anything integrations
 
-Use Node 22 or newer. From a checkout run `npm ci`, `npm run build:packages` and `npm pack ./dist/packages/dom`. Install the resulting local archive in your project with `npm install ./3d-anything-dom-0.3.29.tgz`. Repeat for react, r3f or depth. The scoped names below are local packages. No npm registry publication is required. Alternatively, run `npm pack` at the root and install that archive for all four entry points. Replace `@3d-anything/dom` with `3d-anything/dom`, and similarly for the others.
+Use Node 22 or newer. From a checkout run `npm ci`, `npm run build:packages` and `npm pack ./dist/packages/dom`. Install the resulting local archive in your project with `npm install ./3d-anything-dom-0.3.30.tgz`. Repeat for react, r3f or depth. The scoped names below are local packages. No npm registry publication is required. Alternatively, run `npm pack` at the root and install that archive for all four entry points. Replace `@3d-anything/dom` with `3d-anything/dom`, and similarly for the others.
 
 Run in a browser on HTTPS or localhost. Allow blob workers. Call start from a click and handle camera denial. Pointer movement works without permission. The examples use one viewer and unscaled, screen-aligned coordinates. Release each view on unmount.
 
@@ -155,3 +155,33 @@ After `await view.start()`, call `view.selectTarget(x, y)` on a controller retur
 The call returns true when local face tracking accepts the region. Wait for `view.ready` before assuming calibration has finished. Selecting resets pose, calibration and session diagnostics without reopening the camera. It returns false while stopped or in manual or MediaPipe mode. Invalid coordinates throw RangeError. Use `targetPolicy: 'locked'` to prevent automatic handoff after loss.
 
 When local tracking has seen multiple faces, it suspends distant template searches during the crossing. If the template expires in that situation, Auto and Face lock report `ambiguous` and pause until `selectTarget(x,y)` or `reacquire()`. In the demo, select your face or press R. Ordinary single-viewer loss still allows automatic recovery. Apple Vision waits for a single eligible face after a previous selection expires in a crowd.
+
+## Single script setup
+
+Download `3d-anything.js` from the release. Include it once with `defer data-auto` to apply pointer parallax to descendants of the page body with numeric `data-depth` values. Omit `data-auto` to call `ThreeDAnything.enable(root)` yourself and keep its return value. Use a wrapper for any host element that already animates CSS translate.
+
+```html
+<script defer data-auto src="/3d-anything.js"></script>
+<div data-depth="80">Move your pointer here</div>
+<button id="start-view">Start camera</button>
+<button id="stop-view">Stop camera</button>
+<p id="view-message" role="status"></p>
+<script>
+  window.addEventListener('DOMContentLoaded', () => {
+    const view = ThreeDAnything.view;
+    document.getElementById('start-view').onclick = async () => {
+      try { await view.start(); }
+      catch (error) { document.getElementById('view-message').textContent = error.message; }
+    };
+    document.getElementById('stop-view').onclick = () => view.stop();
+  });
+</script>
+```
+
+Call `view.dispose()` on teardown to remove handlers and restore translations. Camera mode needs HTTPS or localhost, permission and support for blob workers. The library does not request access on page load.
+
+## Tracking diagnostics
+
+Press M in the demo. Once per second the panel flags low coverage, slow processing, irregular display frames or high capture delay when available. It cannot confirm who is being tracked. Resolution uses frame cadence as an indirect rendering load signal plus camera processing P95, not a GPU utilization counter.
+
+Use `npm run bench:tracking` for repeatable synthetic detector and motion checks. The focused scan benchmark isolates the fast path. Live tracking still schedules full scans on edge changes, crowds and uncertain matches, or at the first scan due at least 660 ms after a full scan. Geometry IDs are temporary and can be ambiguous during overlaps. Only one view is rendered.

@@ -1,3 +1,13 @@
+# 3D Anything 0.3.30
+
+- Focus detector work around a stable viewer, with periodic full scans, edge change checks and full fallback on uncertainty.
+- Associate multiple detections by motion and geometry within the session. A single viewer controls the perspective. Reconnect expired geometry tracks only after visual confirmation.
+- Use measured delivery delay to adjust bounded prediction. Balance display quality against sustained frame pressure and camera processing time.
+- Press M for live diagnostics. The synthetic tracking benchmark and browser smoke checks now run in CI.
+- Add 3d-anything.js for websites. Pointer interaction works without camera access. The host must explicitly request camera start.
+
+Tests use synthetic tracking input. No biometric identity or physical camera accuracy is claimed.
+
 # 3D Anything 0.3.29
 
 - Avoid a second canvas read and detector work when the entire local tracking image has insufficient contrast for a match.

@@ -1,3 +1,4 @@
+import {Viewers} from './viewers.js';
 import {denoise,liftShadows} from './denoise.js';
 import {Patch} from './local.js';
 import {maxCaptureInterval,type Sample} from './motion.js';
@@ -22,6 +23,11 @@ export class FaceLock {
   private distance(a:Box,b:Box){
     return Math.hypot(a.x-b.x,(a.y-b.y)*this.aspect);
   }
+  private viewers=new Viewers();
+  private seedId?:number;
+  get region(){
+    return !this.crowded && !this.misses && this.patch && this.patch.quality>=.9 ? this.box : undefined;
+  }
   private acquired=false;
   private crowdAt=-Infinity;
   private get crowded(){return this.lastGood-this.crowdAt<=crossingWindowMs}
@@ -29,6 +35,7 @@ export class FaceLock {
   invalidate(){
     if(this.choice && this.policy==='locked')this.acquired=true;
     this.choice=this.box=undefined;
+    this.viewers.clear();this.seedId=undefined;
     this.crowdAt=this.lastDetection=this.lastGood=this.severalAt=this.lastCandidate=-Infinity;
     this.patch=this.anchor=this.anchorFrame=this.pending=undefined;
     this.ambiguous=this.tied=false;
@@ -81,6 +88,7 @@ export class FaceLock {
     this.patch=undefined;
     this.box=this.pending=this.anchor=this.anchorFrame=undefined;
     this.ambiguous=false;
+    this.viewers.clear();this.seedId=undefined;
     this.crowdAt=this.lastDetection=this.lastGood=this.severalAt=-Infinity;
   }
 
@@ -107,6 +115,7 @@ export class FaceLock {
       this.anchor=undefined;
       this.anchorFrame=undefined;
     }
+    const tracks=this.viewers.update(boxes,time,this.aspect);
     if(boxes.length)this.lastCandidate=time;
     // A foreground viewer can fully cover the target between two scans.
     // Reuse the acquisition geometry gates only after a live patch miss.
@@ -142,6 +151,22 @@ export class FaceLock {
       if(score<cost){runnerUp=cost;best=box;cost=score}
       else runnerUp=Math.min(runnerUp,score);
     }
+    // Prefer a geometrically consistent continuation over detection order.
+    const selected=tracks.findIndex(t=>t.id===this.viewers.selected);
+    if(this.patch && prev && selected>=0 && this.distance(prev,boxes[selected])<prev.size*.24 &&
+       Math.abs(Math.log(boxes[selected].size/prev.size))<.35)best=boxes[selected];
+    const id=best?tracks[boxes.indexOf(best)]?.id:undefined;
+    // Detector IDs can expire before the original image template. Only
+    // rebind after live, strong visual confirmation at a unique near box.
+    if(this.patch && !this.viewers.selectedLive && prev && best && !this.misses &&
+       this.patch.quality>=.9 && this.distance(prev,best)<prev.size*.24 &&
+       Math.abs(Math.log(best.size/prev.size))<.25 && runnerUp-cost>=.032 && id!==undefined){
+      this.viewers.selected=id;
+    }
+    if(this.patch && this.crowded && this.viewers.selected!==undefined && id!==this.viewers.selected && runnerUp-cost>=.032){
+      this.tied=true;
+      return;
+    }
     this.tied=!!best&&runnerUp-cost<.032;
     if(!best){this.pending=undefined;return}
     const near=prev && this.distance(prev,best)<Math.max(.026,prev.size*.24);
@@ -170,6 +195,7 @@ export class FaceLock {
     }
     this.pending=undefined;
     this.lastDetection=time;
+    this.seedId=id;
     this.anchor=best;
     this.anchorFrame=frame?.slice();
   }
@@ -243,6 +269,7 @@ export class FaceLock {
     if(!this.misses&&gap>0&&gap<=maxCaptureInterval&&!anchor)this.period+=.2*(gap-this.period);
     this.misses=0;
     this.choice=undefined;
+    if(anchor)this.viewers.selected=this.seedId;
     this.acquired=true;
     this.box=box;
     this.lastGood=time;
@@ -281,6 +308,22 @@ export function cameraReader(emit:(value:Sample|null)=>void,notify:(message:stri
       try{return new Worker(url)}finally{URL.revokeObjectURL(url)}
     }catch{throw Error('Face detection is blocked here. Choose Manual target in Settings.')}
   }
+  // Compare aggregate edge brightness between scans. No frames are kept.
+  const borders=new Float32Array(4);
+  function changedEdges(){
+    let changed=false;
+    for(let edge=0;edge<4;edge++){
+      let total=0;
+      for(let y=0;y<90;y+=3)for(let x=0;x<160;x+=4){
+        if(edge===0?x<40:edge===1?x>=120:edge===2?y<21:y>=69)total+=gray[y*160+x];
+      }
+      const mean=total/(edge<2?300:280);
+      if(Math.abs(mean-borders[edge])>5)changed=true;
+      borders[edge]=mean;
+    }
+    return changed;
+  }
+  let lastFull=-Infinity;
   let worker=spawn(),lastRestart=-Infinity;
   // Capture identifies the source frame. Only dispatch measures worker cost.
   let stopped=false,busy=false,capturedAt=-Infinity,dispatchedAt=-Infinity;
@@ -295,7 +338,7 @@ export function cameraReader(emit:(value:Sample|null)=>void,notify:(message:stri
     stopped=true;
     worker.terminate();
     lock.invalidate();
-    gray.fill(0);raw.fill(0);snapshot.fill(0);
+    borders.fill(0);gray.fill(0);raw.fill(0);snapshot.fill(0);
     small.width=fine.width=0;
   }
   function fail(){
@@ -415,7 +458,9 @@ export function cameraReader(emit:(value:Sample|null)=>void,notify:(message:stri
         full.drawImage(video,0,0,w,h);
         const pixels=full.getImageData(0,0,w,h).data;
         dispatchedAt=performance.now();
-        worker.postMessage({pixels,time:frameTime,w,h},[pixels.buffer]);
+        const region=!changedEdges() && frameTime-lastFull<660?lock.region:undefined;
+        if(!region)lastFull=frameTime;
+        worker.postMessage({pixels,time:frameTime,w,h,region},[pixels.buffer]);
       }
       emit(sample);
     }

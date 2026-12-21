@@ -68,14 +68,14 @@ function createPipeline(gl: WebGL2RenderingContext) {
 
 // A single slow frame (scene creation, tab resume) should not blur the canvas.
 // Reduce by one step after a slow second, recover after four smooth seconds.
-class Resolution {
+export class Resolution {
   private last = NaN;
   private elapsed = 0;
   private frames = 0;
   private smooth = 0;
   private factor = 1;
 
-  sample(time: number) {
+  sample(time: number, processingMs=0) {
     const dt = time - this.last;
     this.last = time;
     if (!(dt > 0 && dt < 150)) {
@@ -85,8 +85,8 @@ class Resolution {
       this.frames++;
       if (this.elapsed >= 1000) {
         const mean = this.elapsed / this.frames;
-        this.smooth = mean < 18 ? this.smooth + 1 : 0;
-        if (mean > 21) this.factor = Math.max(.75, this.factor - .125);
+        this.smooth = mean < 18 && processingMs<10 ? this.smooth + 1 : 0;
+        if (mean > 21 || (mean>18 && processingMs>12)) this.factor = Math.max(.75, this.factor - .125);
         if (this.smooth >= 4) {
           this.factor = Math.min(1, this.factor + .125);
           this.smooth = 0;
@@ -142,11 +142,11 @@ export function init(canvas: HTMLCanvasElement) {
   canvas.addEventListener('webglcontextlost', onLost);
   canvas.addEventListener('webglcontextrestored', onRestored);
 
-  function draw(index: number, p: Eye, time = performance.now()) {
+  function draw(index: number, p: Eye, time = performance.now(),processingMs=0) {
     if (disposed || lost) return;
     const cw = canvas.clientWidth, ch = canvas.clientHeight;
     if (!cw || !ch) return;
-    scale = resolution.sample(time) * Math.min(1.5, globalThis.devicePixelRatio || 1,
+    scale = resolution.sample(time,processingMs) * Math.min(1.5, globalThis.devicePixelRatio || 1,
       Math.sqrt(MAX_PIXELS / (cw * ch)));
     const w = Math.max(1, Math.floor(cw * scale)), h = Math.max(1, Math.floor(ch * scale));
     if (canvas.width !== w) canvas.width = w;

@@ -1,6 +1,6 @@
 {
   "name": "3d-anything",
-  "version": "0.3.29",
+  "version": "0.3.30",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -31,6 +31,7 @@
     "test": "npm run build && node --test tests/*.test.mjs",
     "start": "npm run build && node server.mjs",
     "native": "sh native/build.sh && npm start",
+    "bench:tracking": "npm run build && node scripts/tracking-bench.mjs",
     "bench": "npm run build && node scripts/motion-bench.mjs",
     "build:packages": "npm run build && node scripts/packages.mjs"
   },

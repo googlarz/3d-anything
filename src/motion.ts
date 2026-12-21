@@ -268,7 +268,9 @@ export class Motion {
     const extra=clamp(this.period-42,0,14);
     // Compensate for display smoothing only on regular, moving tracks.
     const boost=clamp((41-this.period)/8,0,1)*8;
-    const lead=Math.min(38+extra,elapsed+9+boost*clamp((38-elapsed)/12,0,1))
+    // Use a bounded fraction of measured transport delay for moving
+    // tracks. Retain the displacement cap and the stale-frame fade.
+    const lead=Math.min(38+extra+Math.min(6,compensation*.12)*clamp((50-this.period)/15,0,1),elapsed+9+boost*clamp((38-elapsed)/12,0,1))
       *clamp((120-age)/(72-extra),0,1);
     const factor=Math.min(1,Math.hypot(this.speed.x,this.speed.y)/.00005);
     p.x+=clamp(this.speed.x*lead*factor,-.0285,.0285);

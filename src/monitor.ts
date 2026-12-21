@@ -80,3 +80,12 @@ export class Continuity {
     };
   }
 }
+
+export function diagnose(r:{p95:number;coverage:number|null},cpuMs:number,delay:number|null){
+  if(r.coverage===null)return 'Waiting for samples';
+  if(r.coverage<80)return 'Tracking gaps · check lighting and framing';
+  if(cpuMs>12)return 'Slow camera processing';
+  if(r.p95>24)return 'Uneven display frames';
+  if(delay!==null && delay>80)return 'Delayed camera delivery';
+  return 'Stable sample window';
+}

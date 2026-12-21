@@ -1,10 +1,22 @@
-# 3D Anything 0.3.29
+# 3D Anything 0.3.30
 
-[Open live demo](https://googlarz.github.io/3d-anything/) · [Integration examples](INTEGRATIONS.md) · [Download standalone demo](https://github.com/googlarz/3d-anything/releases/download/v0.3.29/3D-Anything.html)
+[Open live demo](https://googlarz.github.io/3d-anything/) · [Integration examples](INTEGRATIONS.md) · [Download standalone demo](https://github.com/googlarz/3d-anything/releases/download/v0.3.30/3D-Anything.html)
 
 A single-viewer head-coupled perspective prototype. Move sideways to reveal surfaces behind an occluder. Objects on the physical screen plane stay fixed. Both eyes see the same image.
 
 [Tracking changes and calibration](CHANGELOG.md)
+
+## Add depth to a website
+
+Mark the layers you want to move and include this script once.
+
+```html
+<div data-depth="90">Foreground</div>
+<div data-depth="-30">Background</div>
+<script defer data-auto src="https://googlarz.github.io/3d-anything/3d-anything.js"></script>
+```
+
+Pointer movement works immediately. For production, self-host the script from a pinned GitHub release. See [integration details](INTEGRATIONS.md#single-script-setup).
 
 ## Try it
 

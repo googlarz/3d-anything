@@ -2,7 +2,7 @@ import {TrackingController} from './tracking.js';
 import {Motion,DisplayMotion,startBrowser,type Sample} from './index.js';
 import {init} from './render.js';
 import {readGLB,MAX_GLB_BYTES} from './glb.js';
-import {Monitor,Continuity} from './monitor.js';
+import {Monitor,Continuity,diagnose} from './monitor.js';
 
 const el=(id:string)=>document.getElementById(id)!;
 const canvas=document.querySelector('canvas')!;
@@ -22,6 +22,7 @@ let motion=new Motion(9/16,true),pointer=home(),index=0;
 let session:AbortController|undefined;
 let draw:ReturnType<typeof init>|undefined;
 let continuity=new Continuity();
+let cpuMs=0;
 let monitor=new Monitor(),lastFace=-Infinity,everDetected=false,ready=false;
 let auto=false,tour=false,changedAt=0,modelLoaded=false,upload=0;
 let rotation={x:0,y:0,scale:1};
@@ -434,7 +435,7 @@ function frame(time:number){
   const goal={x:target.x*k,y:target.y*k,z:Math.max(.32,.6+(target.z-.6)*k)};
   const pose=display.step(goal,time,session?Number(smoothing.value)||1:.72);
   if(index===5)draw.orient(rotation.x,rotation.y,rotation.scale);
-  draw(index,pose,time);
+  draw(index,pose,time,session?cpuMs:0);
   if(session&&everDetected){
     if(ui.targetPolicy==='locked'&&tracking.status==='lost')tag('Click your face or press R','wait');
     else if(tracking.status==='ambiguous')tag('Select your face or press R','wait');
@@ -444,11 +445,12 @@ function frame(time:number){
     else tag(ui.local&&!ui.faceLock?'Manual target':'Tracking live');
   }
   const report=monitor.tick(time);
+  if(report)cpuMs=session?tracking.processingP95Ms??0:0;
   if(report&&!stats.hidden){
     const {fps,p95,samples,coverage,gap}=report;
     const total=session?continuity.summary(time):null;
     const processing=tracking.processingP95Ms, delay=tracking.captureToCallbackP95Ms;
-    stats.textContent=fps+' FPS · p95 '+p95+' ms'+
+    stats.textContent=(session?diagnose(report,cpuMs,delay)+'\n':'')+fps+' FPS · p95 '+p95+' ms'+
       (session?'\n'+samples+' samples/s · '+(coverage??0)+'% valid\nLongest gap '+gap+' ms':'')+
       (total?'\nSession '+total.seconds+'s · '+total.validPercent+'% valid\nMiss runs '+continuity.missingRuns+' · intervals >200ms '+total.gaps+' · max '+total.longestMs+'ms':'')+
       '\nXYZ cm  '+[pose.x,pose.y,pose.z].map(v=>(v*100).toFixed(1)).join('  ')+

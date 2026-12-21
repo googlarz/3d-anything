@@ -128,7 +128,7 @@ export class Faces {
     }
   }
 
-  detect(gray: Uint8Array, width: number, height: number): Face[] {
+  detect(gray: Uint8Array, width: number, height: number, region?:Face): Face[] {
     if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 ||
         width > 65535 || height > 65535 || gray.length !== width * height) {
       throw new RangeError('Expected a packed grayscale frame with valid dimensions');
@@ -141,10 +141,17 @@ export class Faces {
     for (let scale = start; ; scale *= 1.14) {
       const w = Math.round(width / scale), h = Math.round(height / scale);
       if (w < WINDOW || h < WINDOW) break;
+      if(region && (WINDOW/w<region.size*.55 || WINDOW/w>region.size*1.7))continue;
       this.integral(gray, width, height, w, h);
       const step = scale < 3.5 * start ? 2 : 1;
-      for (let y = 0; y <= h - WINDOW; y += step) {
-        for (let x = 0; x <= w - WINDOW; x += step) {
+      // Keep the full-frame grid alignment across region boundaries.
+      const r=region?region.size*.85:1;
+      const startAt=(n:number)=>Math.max(0,Math.ceil((n-10)/step)*step);
+      const x0=region?startAt((region.x-r)*w):0,y0=region?startAt(region.y*h-r*w):0;
+      const x1=region?Math.min(w-WINDOW,(region.x+r)*w-10):w-WINDOW;
+      const y1=region?Math.min(h-WINDOW,region.y*h+r*w-10):h-WINDOW;
+      for (let y = y0; y <= y1; y += step) {
+        for (let x = x0; x <= x1; x += step) {
           const p = y * STRIDE + x, q = p + STRIDE + 1;
           // Normalize by the inner 18x18 patch, excluding the one-pixel border.
           const sum = a[q] - a[q+side] - a[q+down] + a[q+down+side];
@@ -175,7 +182,11 @@ export class TiltAwareFaces {
   private direction=1;
   private wide=false;
 
-  detect(gray:Uint8Array,w:number,h:number):Face[]{
+  detect(gray:Uint8Array,w:number,h:number,region?:Face):Face[]{
+    if(region){
+      const local=this.detector.detect(gray,w,h,region);
+      if(local.length===1 && Math.hypot(local[0].x-region.x,(local[0].y-region.y)*h/w)<region.size*.35)return local;
+    }
     const primary=this.detector.detect(gray,w,h);
     if(primary.length||w<32||h<32)return primary;
     if(this.rotated.length!==gray.length)this.rotated=new Uint8Array(gray.length);

@@ -631,3 +631,19 @@ test('Auto keeps a manual choice while a bystander remains alone beyond three se
   lock.observe([visitor],5500,other);
   assert.ok(lock.read(other,5510).x>.75);
 });
+
+test('the original viewer remains tracked after outliving a geometry ID during a crossing',()=>{
+  const lock=new FaceLock('locked'),g=frame(),blank=new Uint8Array(g.length);
+  const crowd=[box,{...box,x:.85}];
+  lock.observe([box],0,g);lock.observe([box],50,g);
+  assert.ok(lock.read(g,100));
+  lock.observe(crowd,110,g);
+  for(let t=200;t<=1500;t+=100){
+    assert.equal(lock.read(blank,t),null);
+    lock.observe([crowd[1]],t,blank);
+  }
+  for(let t=1600;t<5000;t+=100){
+    assert.ok(lock.read(g,t),'lost after return at '+t);
+    if(t%300===0)lock.observe(crowd,t,g);
+  }
+});
