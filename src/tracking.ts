@@ -1,3 +1,4 @@
+import type {Box} from './fusion.js';
 export type TrackingMode='off'|'manual'|'face'|'mediapipe';
 export type TrackingStatus='idle'|'searching'|'confirming'|'tracking'|'uncertain'|'recovering'|'ambiguous'|'lost';
 export interface TrackingSnapshot {
@@ -46,6 +47,18 @@ export class TrackingController {
     if(!this.times.length)return null;
     return this.frameP95??=this.times.slice().sort((a,b)=>a-b)[Math.ceil(this.times.length*.95)-1];
   }
+  private boxes:Box[]=[];
+  private scanAt=-Infinity;
+  recordScan(boxes:Box[],time:number){
+    if(this.mode!=='face'||time<this.scanAt)return;
+    this.scanAt=time;
+    this.boxes=boxes.map(({x,y,size})=>({x,y,size}));
+  }
+  /** Recent unmirrored geometry, never retained across camera sessions. */
+  get candidates(){
+    if(performance.now()-this.scanAt>700)this.boxes=[];
+    return this.boxes.map(b=>({...b}));
+  }
   private mode:TrackingMode='off';
   private phase:TrackingStatus='idle';
   private seen:number|null=null;
@@ -80,6 +93,7 @@ export class TrackingController {
     this.delays=[];this.delayCursor=0;
     this.times=[];
     this.cursor=0;
+    this.boxes=[];this.scanAt=-Infinity;
     this.mode=mode;
     this.resetTarget=reset;
     this.seen=this.score=null;

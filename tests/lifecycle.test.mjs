@@ -381,7 +381,7 @@ for(const delay of [0,150,220])test('4 Hz delivery with '+delay+' ms delay disti
 
 // Exercise the browser, worker protocol and real patch matcher together.
 // Only the video source, clock and detector boxes are synthetic.
-async function playerRig(t){
+async function playerRig(t,targetPolicy='locked'){
   let covered=false;
   const {start,ui,video,replace,frames,samples,errors}=fixture(t);
   const events=new EventTarget(),jobs=[],workers=[],regions=[];
@@ -411,7 +411,7 @@ async function playerRig(t){
     }
   });
   const state=new TrackingController();
-  Object.assign(ui,{tracking:state,targetPolicy:'locked',faceLock:true});
+  Object.assign(ui,{tracking:state,targetPolicy,faceLock:true});
   const session=start(camera());
   await session.pending;
   return {ui,state,workers,jobs,samples,errors,session,regions,
@@ -773,4 +773,26 @@ test('repeated timing queries reuse percentiles until the next sample',()=>{
   c.recordFrame(20);c.recordCaptureDelay(80);
   assert.equal(c.processingP95Ms,20);assert.equal(c.captureToCallbackP95Ms,80);
   c.begin('face');assert.equal(c.processingP95Ms,null);assert.equal(c.captureToCallbackP95Ms,null);
+});
+
+test('live candidates are normalized snapshots, retired on expiry, selection and stop',async t=>{
+  const r=await playerRig(t);
+  r.frame();r.jobs.shift()(.25,.75,2);
+  const a=r.state.candidates;
+  assert.deepEqual(a.map(b=>b.x),[.25,.75]);
+  a[0].x=0;assert.equal(r.state.candidates[0].x,.25);
+  r.advance(750);assert.deepEqual(r.state.candidates,[]);
+  r.frame();r.jobs.shift()();assert.equal(r.state.candidates.length,1);
+  r.ui.choose(.5,.5);assert.deepEqual(r.state.candidates,[]);
+  r.frame();r.jobs.shift()();r.state.begin('off');assert.deepEqual(r.state.candidates,[]);
+});
+
+test('manual selection in Auto survives rotation without handing off to a visitor',async t=>{
+  const r=await playerRig(t,'sticky');
+  r.ui.choose(.5,.5);
+  r.rotate();r.frame();
+  assert.equal(r.state.status,'lost');
+  assert.equal(r.jobs.length,0);
+  r.state.reacquire();r.frame();
+  assert.equal(r.jobs.length,1);
 });

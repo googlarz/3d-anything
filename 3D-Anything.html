@@ -86,6 +86,9 @@ body:is(:fullscreen,.focus) #leave{display:flex}
 #pickFace[hidden]{display:none}
 #aim{display:none;position:absolute;left:50%;top:50%;width:14px;height:14px;transform:translate(-50%,-50%);border:2px solid white;box-shadow:0 0 0 2px black,inset 0 0 0 1px black;border-radius:50%}
 #pickFace:focus-visible #aim{display:block}
+
+#targets span{position:absolute;transform:translate(-50%,-50%);background:#101622dd;color:white;border:1px solid white;border-radius:50%;font:600 12px/20px system-ui;width:22px;text-align:center;box-shadow:0 1px 5px #0009}
+#hold[aria-pressed=true]{color:var(--aqua);border-color:currentColor}
 </style>
 </head>
 <body>
@@ -114,6 +117,7 @@ body:is(:fullscreen,.focus) #leave{display:flex}
   <canvas tabindex="0" aria-label="Interactive spatial scene. Move the pointer or drag. Use arrow keys to change scenes."></canvas>
   <div class="tag"><i></i><span id="status">Automatic motion</span></div>
   <div id="preview" hidden><video id="feed" muted playsinline></video><span id="guide"></span>
+    <span id="targets" aria-hidden="true" hidden><span id="target0" hidden>1</span><span id="target1" hidden>2</span><span id="target2" hidden>3</span><span id="target3" hidden>4</span><span id="target4" hidden>5</span><span id="target5" hidden>6</span><span id="target6" hidden>7</span><span id="target7" hidden>8</span></span>
     <button id="pickFace" type="button" hidden aria-label="Select face. Move with arrow keys and press Enter or Space to confirm."><span id="aim" aria-hidden="true"></span></button></div>
   <aside id="stats" hidden></aside>
   <div class="title"><small id="number">01 / 05</small><h1 id="name">The Portal</h1></div>
@@ -147,12 +151,14 @@ body:is(:fullscreen,.focus) #leave{display:flex}
 <section class="details" id="details" hidden>
   <label>Camera source<select id="provider"><option value="mac">Apple Vision · offline</option><option value="auto">Auto · offline</option><option value="face">Face lock · offline</option><option value="locked">Player lock · offline</option><option value="local">Manual target · offline</option><option value="web">MediaPipe · web</option></select></label>
   <label>Motion<select id="smoothing"><option value=".65">Fast</option><option value="1.15" selected>Smooth</option><option value="1.55">Steady</option></select></label>
+  <label><input id="responsive" type="checkbox">Extra prediction</label>
+  <button id="hold" hidden type="button" aria-pressed="false" title="Hold perspective while tracking stays active (H)">Hold view</button>
   <label id="zoomLabel"><input id="depth" type="checkbox">Track depth</label>
   <label id="previewLabel"><input id="showPreview" type="checkbox" checked>Show preview</label>
   <button id="tour" aria-pressed="false">Play all scenes</button>
   <button id="clear" hidden>Remove model</button>
 </section>
-<footer><span id="hint" role="status">Move your pointer or drag to explore. Scroll to move closer.</span><span>v0.3.33</span></footer>
+<footer><span id="hint" role="status">Move your pointer or drag to explore. Scroll to move closer.</span><span>v0.3.34</span></footer>
 </main><script>(()=>{const modules={"./viewers.js":function(exports,require){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -1161,6 +1167,7 @@ class Motion {
     latest = -Infinity;
     seen = -Infinity;
     eye = home;
+    responsive = false;
     period = 1000 / 30;
     sampleInterval = 0;
     delay = 0;
@@ -1260,7 +1267,11 @@ class Motion {
             this.seen = nowMs;
             this.candidates.push({ x, y, span });
             const moving = this.initial.length >= 10 && nowMs - this.initial[0].at >= 1100;
-            if (moving || (nowMs - this.start >= (this.continuous ? 310 : 400) && this.candidates.length >= 6)) {
+            // A tightly clustered neutral pose can start sooner. Keep the
+            // full window for head motion, zoom, sparse capture and noisy input.
+            const steady = this.continuous && nowMs - this.start >= 180 && this.candidates.length >= 7 &&
+                this.candidates.every(p => Math.hypot(p.x - x, p.y - y) < .003 && Math.abs(p.span / span - 1) < .025);
+            if (steady || moving || (nowMs - this.start >= (this.continuous ? 310 : 400) && this.candidates.length >= 6)) {
                 if (moving)
                     this.candidates = this.initial;
                 this.baseline = {
@@ -1398,7 +1409,10 @@ class Motion {
         const boost = clamp((41 - this.period) / 8, 0, 1) * 8;
         // Use a bounded fraction of measured transport delay for moving
         // tracks. Retain the displacement cap and the stale-frame fade.
-        const lead = Math.min(38 + extra + Math.min(6, compensation * .12) * clamp((50 - this.period) / 15, 0, 1), elapsed + 9 + boost * clamp((38 - elapsed) / 12, 0, 1))
+        // Advance a fraction of a capture interval on prompt, regular feeds.
+        // Fade out at slow rates or when transport compensation takes over.
+        const ahead = this.responsive ? clamp((43 - this.period) / 10, 0, 1) * clamp(this.period * .30 - 1, 4, 9) * clamp(1 - this.delay / 30, 0, 1) : 0;
+        const lead = Math.min(38 + ahead * .6 + extra + Math.min(6, compensation * .12) * clamp((50 - this.period) / 15, 0, 1), elapsed + 9 + ahead + boost * clamp((38 - elapsed) / 12, 0, 1))
             * clamp((120 - age) / (72 - extra), 0, 1);
         const factor = Math.min(1, Math.hypot(this.speed.x, this.speed.y) / .00005);
         p.x += clamp(this.speed.x * lead * factor, -.0285, .0285);
@@ -1509,6 +1523,20 @@ class TrackingController {
             return null;
         return this.frameP95 ??= this.times.slice().sort((a, b) => a - b)[Math.ceil(this.times.length * .95) - 1];
     }
+    boxes = [];
+    scanAt = -Infinity;
+    recordScan(boxes, time) {
+        if (this.mode !== 'face' || time < this.scanAt)
+            return;
+        this.scanAt = time;
+        this.boxes = boxes.map(({ x, y, size }) => ({ x, y, size }));
+    }
+    /** Recent unmirrored geometry, never retained across camera sessions. */
+    get candidates() {
+        if (performance.now() - this.scanAt > 700)
+            this.boxes = [];
+        return this.boxes.map(b => ({ ...b }));
+    }
     mode = 'off';
     phase = 'idle';
     seen = null;
@@ -1546,6 +1574,8 @@ class TrackingController {
         this.delayCursor = 0;
         this.times = [];
         this.cursor = 0;
+        this.boxes = [];
+        this.scanAt = -Infinity;
         this.mode = mode;
         this.resetTarget = reset;
         this.seen = this.score = null;
@@ -1610,6 +1640,7 @@ async function startBrowser(onSample, onError, signal, assets = defaults, ui) {
         throw new Error('Webcam access requires a supported browser on localhost or HTTPS.');
     }
     const video = ui?.video ?? document.createElement('video');
+    let selected = false;
     let face;
     let local;
     let timer;
@@ -1660,7 +1691,7 @@ async function startBrowser(onSample, onError, signal, assets = defaults, ui) {
         const changed = aspect !== 0;
         aspect = next;
         const reconfigure = changed && running && ui?.local;
-        const locked = reconfigure && ui?.targetPolicy === 'locked' && face;
+        const locked = reconfigure && (selected || ui?.targetPolicy === 'locked') && face;
         // A host may select a player synchronously inside onAspect.
         if (locked) {
             locked.invalidate(next);
@@ -1688,6 +1719,7 @@ async function startBrowser(onSample, onError, signal, assets = defaults, ui) {
     function restart() {
         if (stopped || restarting || !running)
             return;
+        selected = false;
         restarting = true;
         try {
             enableLocal();
@@ -1702,7 +1734,7 @@ async function startBrowser(onSample, onError, signal, assets = defaults, ui) {
     function fallback(error) {
         if (stopped)
             return;
-        if (!ui?.automatic || ui.targetPolicy === 'locked')
+        if (selected || !ui?.automatic || ui.targetPolicy === 'locked')
             return fail(error);
         ui.faceLock = false;
         ui.choose = undefined;
@@ -1724,7 +1756,7 @@ async function startBrowser(onSample, onError, signal, assets = defaults, ui) {
         freshness = undefined;
         if (ui?.faceLock) {
             try {
-                face = (0, fusion_js_1.cameraReader)(emit, ui.notify, fallback, ui.targetPolicy, aspect || 9 / 16);
+                face = (0, fusion_js_1.cameraReader)(emit, ui.notify, fallback, ui.targetPolicy, aspect || 9 / 16, (boxes, time) => state?.recordScan(boxes, time));
             }
             catch (error) {
                 fallback(error);
@@ -1737,6 +1769,7 @@ async function startBrowser(onSample, onError, signal, assets = defaults, ui) {
             ui.choose = (x, y) => {
                 if (stopped || !face)
                     return;
+                selected = true;
                 face.choose(x, y);
                 clearTimeout(freshness);
                 freshness = undefined;
@@ -2005,6 +2038,7 @@ function spatialize(options) {
     }
     const tracking = new tracking_js_1.TrackingController();
     return {
+        get candidates() { return tracking.candidates; },
         get status() { return tracking.status; },
         get trackingMode() { return tracking.trackingMode; },
         get lastSeenMs() { return tracking.lastSeenMs; },
@@ -2083,6 +2117,7 @@ function spatialize(options) {
         push(sample, now = performance.now(), arrival = now) { check(); motion.push(sample, now, arrival); },
         update(now = performance.now()) {
             check();
+            motion.responsive = !!options.responsive;
             const goal = motion.read(now);
             const eye = stream ? display.step(goal, now, smooth[options.smoothing ?? 'smooth']) : goal;
             owner.apply(eye, options.width, options.height);
@@ -2193,8 +2228,11 @@ class Patch {
         // At 5 Hz the second miss is the last chance to get a candidate
         // confirmed within 700 ms. Keep the third-frame sweep on schedule if
         // this change was only the occluder moving.
-        if (earlySearch && this.lost === 1 && !this.quietFrame && !this.pending)
+        if (this.lost === 1 && !this.pending && (earlySearch || changed > i * .25) && !this.quietFrame) {
+            if (!earlySearch)
+                this.lastSweep = this.lost;
             return true;
+        }
         if (age >= interval || (age >= 1 && this.lost >= 1 && returned && !this.pending)) {
             this.lastSweep = this.lost;
             return true;
@@ -3101,13 +3139,15 @@ function defineThreeDAnything() {
 },"./fusion.js":function(exports,require){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.DetectionBudget = exports.FaceLock = void 0;
+exports.DetectionBudget = exports.FaceLock = exports.usableBox = void 0;
 exports.cameraReader = cameraReader;
 const viewers_js_1 = require("./viewers.js");
 const denoise_js_1 = require("./denoise.js");
 const local_js_1 = require("./local.js");
 const motion_js_1 = require("./motion.js");
 const worker_data_js_1 = require("./worker-data.js");
+const usableBox = (b) => b.size > .065 && b.size < .7 && b.x > .04 && b.x < .96 && b.y > .05 && b.y < .95;
+exports.usableBox = usableBox;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 // Low-rate face detections seed and validate a high-rate image tracker.
 // A face box is never mapped directly onto a displayed pose during follow.
@@ -3132,12 +3172,13 @@ class FaceLock {
     get region() {
         return !this.crowded && !this.misses && this.patch && this.patch.quality >= .9 ? this.box : undefined;
     }
+    explicit = false;
     acquired = false;
     crowdAt = -Infinity;
     get crowded() { return this.lastGood - this.crowdAt <= crossingWindowMs; }
     waitingForChoice = false;
     invalidate() {
-        if (this.choice && this.policy === 'locked')
+        if (this.choice && (this.explicit || this.policy === 'locked'))
             this.acquired = true;
         this.choice = this.box = undefined;
         this.viewers.clear();
@@ -3146,7 +3187,7 @@ class FaceLock {
         this.patch = this.anchor = this.anchorFrame = this.pending = undefined;
         this.ambiguous = this.tied = false;
     }
-    get requiresSelection() { return this.waitingForChoice || this.policy === 'locked' && this.acquired && !this.patch; }
+    get requiresSelection() { return this.waitingForChoice || (this.explicit || this.policy === 'locked') && this.acquired && !this.patch; }
     patch;
     box;
     pending;
@@ -3190,6 +3231,7 @@ class FaceLock {
     // Let a viewer choose a region when the camera sees several faces.
     // This overrides geometry only, without recognizing anyone.
     choose(x, y, time) {
+        this.explicit = true;
         this.waitingForChoice = false;
         this.acquired = false;
         this.choice = { x, y, at: time };
@@ -3227,7 +3269,7 @@ class FaceLock {
             this.anchorFrame = undefined;
         }
         // Only usable detections count towards crowd and recovery decisions.
-        boxes = boxes.filter(b => b.size > .065 && b.size < .7 && b.x > .04 && b.x < .96 && b.y > .05 && b.y < .95);
+        boxes = boxes.filter(exports.usableBox);
         this.anchor = this.anchorFrame = undefined;
         const tracks = this.viewers.update(boxes, time, this.aspect);
         if (boxes.length)
@@ -3266,7 +3308,8 @@ class FaceLock {
                 if (d > prev.size * .78 && (time - this.lastGood < 920 || boxes.length > 1))
                     continue;
             }
-            const score = d + .17 * ratio - .08 * box.size;
+            // A deliberate click near a center should outrank box size.
+            const score = this.choice ? d : d + .17 * ratio - .08 * box.size;
             if (score < cost) {
                 runnerUp = cost;
                 best = box;
@@ -3292,7 +3335,8 @@ class FaceLock {
             this.tied = true;
             return;
         }
-        this.tied = !!best && runnerUp - cost < .032;
+        const precision = this.choice && best && cost < best.size * .1;
+        this.tied = !!best && runnerUp - cost < (precision ? .012 : .032);
         if (!best) {
             this.pending = undefined;
             return;
@@ -3360,7 +3404,7 @@ class FaceLock {
         // Only a live match renews the grace period, never another bystander.
         const grace = this.crossing ? crossingWindowMs : 700;
         if (time - Math.max(this.lastGood, this.lockedAt) > grace) {
-            this.waitingForChoice = this.policy === 'sticky' && this.crowded;
+            this.waitingForChoice = this.policy === 'sticky' && (this.explicit || this.crowded);
             this.patch = undefined;
             this.ambiguous = false;
             return null;
@@ -3393,7 +3437,7 @@ class FaceLock {
         const tolerance = this.patch.quality >= .9 ? clamp(this.period * 2.5, 200, 450) : 150;
         const continuous = gap < tolerance && this.misses === 0 && time - this.lastCandidate > 1200;
         if (!continuous && time - this.lastDetection > 2200 && time - this.lockedAt > 2200) {
-            this.waitingForChoice = this.policy === 'sticky' && this.crowded;
+            this.waitingForChoice = this.policy === 'sticky' && (this.explicit || this.crowded);
             this.patch = undefined;
             return null;
         }
@@ -3427,7 +3471,7 @@ class DetectionBudget {
     }
 }
 exports.DetectionBudget = DetectionBudget;
-function cameraReader(emit, notify, onFailure, policy = 'sticky', initialAspect = 9 / 16) {
+function cameraReader(emit, notify, onFailure, policy = 'sticky', initialAspect = 9 / 16, onScan) {
     const small = document.createElement('canvas');
     small.width = 160;
     small.height = 90;
@@ -3545,6 +3589,7 @@ function cameraReader(emit, notify, onFailure, policy = 'sticky', initialAspect 
                 lateWorkMs = 0;
                 budget.record(cost);
                 lock.observe(data.faces, data.time, snapshot);
+                onScan?.(data.faces.filter(exports.usableBox).slice(0, 8), data.time);
             }
             else
                 lateWorkMs += cost;
@@ -3616,6 +3661,7 @@ function cameraReader(emit, notify, onFailure, policy = 'sticky', initialAspect 
                 hi = Math.max(hi, raw[i]);
             }
             if (hi - lo < 6) {
+                onScan?.([], frameTime);
                 // Keep capture deadlines running and invalidate stale confirmation
                 // frames without drawing the larger canvas or dispatching a scan.
                 lock.read(raw, frameTime);
@@ -3730,6 +3776,19 @@ const preview = el('preview'), guide = el('guide'), details = el('details'), err
 const file = el('file');
 const offlineMessage = 'Move your pointer or drag to explore. Start camera for offline face tracking.';
 const scenes = ['The Portal', 'Afterglow', 'Facet', 'Moonrise', 'Orbit', 'My model'];
+const hold = el('hold'), responsive = el('responsive');
+let held = false, lastPose = home();
+function holdView(value) {
+    held = value;
+    hold.textContent = value ? 'Resume view' : 'Hold view';
+    hold.setAttribute('aria-pressed', String(value));
+    if (value)
+        tag('View held · camera on', 'wait');
+}
+hold.onclick = () => {
+    if (session)
+        holdView(!held);
+};
 let motion = new index_js_1.Motion(9 / 16, true), pointer = home(), index = 0;
 let session;
 let draw;
@@ -3760,7 +3819,7 @@ const ui = {
         if (session) {
             motion = cameraMotion();
             resetGuide();
-            if (ui.targetPolicy === 'locked' && tracking.status === 'lost') {
+            if (ui.faceLock && tracking.status === 'lost') {
                 tag('Click your face or press R', 'wait');
                 hint.textContent = 'Player lock · The view changed. Click your face in the preview or press R to search again.';
                 showingHelp = true;
@@ -3810,7 +3869,39 @@ function resetGuide() {
 }
 const picker = el('pickFace'), aim = el('aim');
 let aimX = 50, aimY = 50;
+const targets = el('targets');
+let shown = [];
+let nextPreview = 0;
+let numbered;
+function nearbyTarget(box) {
+    const ratio = ui.video.videoHeight / ui.video.videoWidth || 9 / 16;
+    const near = tracking.candidates.filter(b => Math.hypot(box.x - b.x, (box.y - b.y) * ratio) < box.size * .17 &&
+        Math.abs(b.size / box.size - 1) < .25);
+    return near.length === 1 ? near[0] : undefined;
+}
+function refreshTargets(time) {
+    if (picker.hidden || time < nextPreview)
+        return;
+    nextPreview = time + 100;
+    const boxes = tracking.candidates.sort((a, b) => b.x - a.x);
+    if (boxes.length < 2) {
+        targets.hidden = true;
+        shown = [];
+        return;
+    }
+    shown = boxes;
+    targets.hidden = false;
+    for (let i = 0; i < 8; i++) {
+        const marker = el('target' + i), box = boxes[i];
+        marker.hidden = !box;
+        if (box) {
+            marker.style.left = 100 * (1 - box.x) + '%';
+            marker.style.top = 100 * box.y + '%';
+        }
+    }
+}
 function moveAim(x, y) {
+    numbered = undefined;
     aimX = Math.max(0, Math.min(100, x));
     aimY = Math.max(0, Math.min(100, y));
     aim.style.left = aimX + '%';
@@ -3820,6 +3911,17 @@ function moveAim(x, y) {
 picker.onkeydown = e => {
     if (e.ctrlKey || e.altKey || e.metaKey)
         return;
+    if (/^[1-8]$/.test(e.key) && !picker.hidden && shown.length) {
+        e.preventDefault();
+        e.stopPropagation();
+        const box = shown[Number(e.key) - 1];
+        if (box && nearbyTarget(box)) {
+            moveAim(Math.round(100 * (1 - box.x)), Math.round(100 * box.y));
+            numbered = box;
+            picker.setAttribute('aria-label', 'Viewer ' + e.key + ' of ' + shown.length + '. Press Enter to select.');
+        }
+        return;
+    }
     const dx = Number(e.key === 'ArrowRight') - Number(e.key === 'ArrowLeft');
     const dy = Number(e.key === 'ArrowDown') - Number(e.key === 'ArrowUp');
     if (!dx && !dy)
@@ -3833,6 +3935,9 @@ function setPreview() {
     preview.hidden = !session || provider.value === 'mac';
     preview.classList.toggle('concealed', !showPreview.checked);
     picker.hidden = preview.hidden || !showPreview.checked || !ui.faceLock;
+    targets.hidden = true;
+    shown = [];
+    nextPreview = 0;
     if (picker.hidden)
         moveAim(50, 50);
 }
@@ -3850,6 +3955,19 @@ preview.onclick = e => {
     }
     else if (picker.hidden)
         return;
+    else if (numbered) {
+        const fresh = nearbyTarget(numbered);
+        if (!fresh) {
+            hint.textContent = 'Viewer moved. Pick a number again or use the arrow keys.';
+            return;
+        }
+        x = fresh.x;
+        y = fresh.y;
+    }
+    numbered = undefined;
+    targets.hidden = true;
+    shown = [];
+    holdView(false);
     motion.reset();
     resetGuide();
     guide.style.left = (100 - 100 * x) + '%';
@@ -3910,7 +4028,8 @@ function cameraMotion() {
     const aspect = provider.value === 'mac' ? .75 : ratio;
     return new index_js_1.Motion(aspect, true, manual ? undefined : { fixedDepth: ui.local && !depth.checked });
 }
-function recenter() {
+function recenter(force = false) {
+    holdView(false);
     if (auto)
         autoplay(false);
     setTour(false);
@@ -3923,14 +4042,20 @@ function recenter() {
     resetGuide();
     if (session) {
         tag('Calibrating', 'wait');
-        ui.reset?.();
+        if (force || !ui.faceLock || tracking.status !== 'tracking')
+            ui.reset?.();
+        else
+            hint.textContent = 'Hold still to recenter the current viewer.';
     }
 }
 depth.onchange = () => {
-    if (session && ui.local)
-        recenter();
+    if (session && ui.local) {
+        motion = cameraMotion();
+        ready = false;
+        hint.textContent = 'Hold still to calibrate depth for the current viewer.';
+    }
 };
-el('reset').onclick = recenter;
+el('reset').onclick = () => recenter();
 canvas.onpointerdown = e => {
     if (index !== 5 || e.button !== 0)
         return;
@@ -4020,7 +4145,9 @@ window.addEventListener('keydown', e => {
     else if (e.key === 'ArrowLeft')
         advance(-1);
     else if (e.key.toLowerCase() === 'r')
-        recenter();
+        recenter(e.shiftKey);
+    else if (e.key.toLowerCase() === 'h' && session)
+        holdView(!held);
     else if (e.key.toLowerCase() === 'm')
         el('debug').click();
     else if (e.key.toLowerCase() === 'f')
@@ -4091,6 +4218,8 @@ window.addEventListener('drop', e => {
 function stop(message = 'Camera off. Move your pointer to look around.') {
     session?.abort();
     session = undefined;
+    holdView(false);
+    hold.hidden = true;
     setPreview();
     resetGuide();
     provider.disabled = false;
@@ -4135,6 +4264,7 @@ button.onclick = async () => {
     error.hidden = true;
     autoplay(false);
     session = new AbortController();
+    hold.hidden = false;
     const { signal } = session, mac = provider.value === 'mac';
     ui.automatic = provider.value === 'auto';
     ui.targetPolicy = provider.value === 'locked' ? 'locked' : 'sticky';
@@ -4151,7 +4281,7 @@ button.onclick = async () => {
     };
     ui.local = provider.value === 'local' || ui.faceLock;
     preview.classList.toggle('selectable', ui.faceLock);
-    preview.title = ui.faceLock ? 'Click a face or use arrow keys and Enter' : 'Mirrored preview';
+    preview.title = ui.faceLock ? 'Click a face or focus here, use a viewer number or arrows, then Enter' : 'Mirrored preview';
     resetGuide();
     setPreview();
     continuity = new monitor_js_1.Continuity();
@@ -4251,18 +4381,24 @@ function frame(time) {
         const t = time * .00088;
         pointer = { x: .115 * Math.sin(t), y: .045 * Math.sin(t * 2), z: .6 + .07 * Math.sin(t * .5) };
     }
+    if (session && ui.faceLock)
+        refreshTargets(time);
+    motion.responsive = responsive.checked;
     const target = session ? motion.read(time) : pointer;
     const k = +gain.value;
     const goal = { x: target.x * k, y: target.y * k, z: Math.max(.32, .6 + (target.z - .6) * k) };
-    const pose = display.step(goal, time, session ? Number(smoothing.value) || 1 : .72);
+    const pose = held ? lastPose : display.step(goal, time, session ? Number(smoothing.value) || 1 : .72);
+    lastPose = pose;
     if (index === 5)
         draw.orient(rotation.x, rotation.y, rotation.scale);
     draw(index, pose, time, session ? cpuMs : 0);
-    if (session && everDetected) {
+    if (held)
+        tag('View held · camera on', 'wait');
+    else if (session && tracking.status === 'ambiguous')
+        tag('Select your face or press R', 'wait');
+    else if (session && everDetected) {
         if (ui.targetPolicy === 'locked' && tracking.status === 'lost')
             tag('Click your face or press R', 'wait');
-        else if (tracking.status === 'ambiguous')
-            tag('Select your face or press R', 'wait');
         else if (time - lastFace > 700)
             tag('Looking for viewer', 'wait');
         else if (time - lastFace > 180 && tracking.status !== 'tracking')

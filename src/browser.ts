@@ -63,6 +63,7 @@ export async function startBrowser(
     throw new Error('Webcam access requires a supported browser on localhost or HTTPS.');
   }
   const video = ui?.video ?? document.createElement('video');
+  let selected=false;
   let face:ReturnType<typeof cameraReader>|undefined;
   let local: ReturnType<typeof localReader> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -108,7 +109,7 @@ export async function startBrowser(
     const changed=aspect!==0;
     aspect=next;
     const reconfigure=changed&&running&&ui?.local;
-    const locked=reconfigure&&ui?.targetPolicy==='locked'&&face;
+    const locked=reconfigure&&(selected||ui?.targetPolicy==='locked')&&face;
     // A host may select a player synchronously inside onAspect.
     if(locked){
       locked.invalidate(next);
@@ -131,12 +132,13 @@ export async function startBrowser(
   }
   function restart(){
     if(stopped||restarting||!running)return;
+    selected=false;
     restarting=true;
     try{enableLocal()}catch(error){fail(error)}finally{restarting=false}
   }
   function fallback(error:unknown){
     if(stopped)return;
-    if(!ui?.automatic||ui.targetPolicy==='locked')return fail(error);
+    if(selected||!ui?.automatic||ui.targetPolicy==='locked')return fail(error);
     ui.faceLock=false;
     ui.choose=undefined;
     ui.onFallback?.();
@@ -150,11 +152,12 @@ export async function startBrowser(
     clearTimeout(freshness);
     freshness=undefined;
     if(ui?.faceLock){
-      try{face=cameraReader(emit,ui.notify,fallback,ui.targetPolicy,aspect||9/16)}
+      try{face=cameraReader(emit,ui.notify,fallback,ui.targetPolicy,aspect||9/16,(boxes,time)=>state?.recordScan(boxes,time))}
       catch(error){fallback(error);return}
       if(stopped){face.close();return}
       ui.choose=(x,y)=>{
         if(stopped||!face)return;
+        selected=true;
         face.choose(x,y);
         clearTimeout(freshness);
         freshness=undefined;

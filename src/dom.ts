@@ -46,6 +46,7 @@ export function createController(surface:HTMLElement, onError?:(error:Error)=>vo
   document.addEventListener('visibilitychange',hidden);
   const tracking=new TrackingController();
   return {
+    get candidates(){return tracking.candidates},
     get status(){return tracking.status},
     get trackingMode(){return tracking.trackingMode},
     get lastSeenMs(){return tracking.lastSeenMs},

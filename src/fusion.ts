@@ -6,6 +6,7 @@ import {detectorCode} from './worker-data.js';
 
 export interface Box {x:number;y:number;size:number}
 
+export const usableBox=(b:Box)=>b.size>.065&&b.size<.7&&b.x>.04&&b.x<.96&&b.y>.05&&b.y<.95;
 const clamp=(v:number,lo:number,hi:number)=>Math.max(lo,Math.min(hi,v));
 
 // Low-rate face detections seed and validate a high-rate image tracker.
@@ -28,19 +29,20 @@ export class FaceLock {
   get region(){
     return !this.crowded && !this.misses && this.patch && this.patch.quality>=.9 ? this.box : undefined;
   }
+  private explicit=false;
   private acquired=false;
   private crowdAt=-Infinity;
   private get crowded(){return this.lastGood-this.crowdAt<=crossingWindowMs}
   private waitingForChoice=false;
   invalidate(){
-    if(this.choice && this.policy==='locked')this.acquired=true;
+    if(this.choice && (this.explicit||this.policy==='locked'))this.acquired=true;
     this.choice=this.box=undefined;
     this.viewers.clear();this.seedId=undefined;
     this.crowdAt=this.lastDetection=this.lastGood=this.severalAt=this.lastCandidate=-Infinity;
     this.patch=this.anchor=this.anchorFrame=this.pending=undefined;
     this.ambiguous=this.tied=false;
   }
-  get requiresSelection(){return this.waitingForChoice || this.policy==='locked'&&this.acquired&&!this.patch}
+  get requiresSelection(){return this.waitingForChoice || (this.explicit||this.policy==='locked')&&this.acquired&&!this.patch}
   private patch?:Patch;
   private box?:Box;
   private pending?:Box;
@@ -80,6 +82,7 @@ export class FaceLock {
   // Let a viewer choose a region when the camera sees several faces.
   // This overrides geometry only, without recognizing anyone.
   choose(x:number,y:number,time:number){
+    this.explicit=true;
     this.waitingForChoice=false;
     this.acquired=false;
     this.choice={x,y,at:time};
@@ -116,7 +119,7 @@ export class FaceLock {
       this.anchorFrame=undefined;
     }
     // Only usable detections count towards crowd and recovery decisions.
-    boxes=boxes.filter(b=>b.size>.065&&b.size<.7&&b.x>.04&&b.x<.96&&b.y>.05&&b.y<.95);
+    boxes=boxes.filter(usableBox);
     this.anchor=this.anchorFrame=undefined;
     const tracks=this.viewers.update(boxes,time,this.aspect);
     if(boxes.length)this.lastCandidate=time;
@@ -149,7 +152,8 @@ export class FaceLock {
         if(ratio>.67 && (time-this.lastGood<540||boxes.length!==1))continue;
         if(d>prev.size*.78 && (time-this.lastGood<920||boxes.length>1))continue;
       }
-      const score=d+.17*ratio-.08*box.size;
+      // A deliberate click near a center should outrank box size.
+      const score=this.choice?d:d+.17*ratio-.08*box.size;
       if(score<cost){runnerUp=cost;best=box;cost=score}
       else runnerUp=Math.min(runnerUp,score);
     }
@@ -169,7 +173,8 @@ export class FaceLock {
       this.tied=true;
       return;
     }
-    this.tied=!!best&&runnerUp-cost<.032;
+    const precision=this.choice && best && cost<best.size*.1;
+    this.tied=!!best&&runnerUp-cost<(precision?.012:.032);
     if(!best){this.pending=undefined;return}
     const near=prev && this.distance(prev,best)<Math.max(.026,prev.size*.24);
     // A tie cannot seed or replace a target. It can corroborate an
@@ -230,7 +235,7 @@ export class FaceLock {
     // Only a live match renews the grace period, never another bystander.
     const grace=this.crossing?crossingWindowMs:700;
     if(time-Math.max(this.lastGood,this.lockedAt)>grace){
-      this.waitingForChoice=this.policy==='sticky' && this.crowded;
+      this.waitingForChoice=this.policy==='sticky' && (this.explicit||this.crowded);
       this.patch=undefined;
       this.ambiguous=false;
       return null;
@@ -263,7 +268,7 @@ export class FaceLock {
     const tolerance=this.patch.quality>=.9?clamp(this.period*2.5,200,450):150;
     const continuous=gap<tolerance && this.misses===0 && time-this.lastCandidate>1200;
     if(!continuous && time-this.lastDetection>2200 && time-this.lockedAt>2200){
-      this.waitingForChoice=this.policy==='sticky' && this.crowded;
+      this.waitingForChoice=this.policy==='sticky' && (this.explicit||this.crowded);
       this.patch=undefined;
       return null;
     }
@@ -295,7 +300,7 @@ export class DetectionBudget {
 }
 
 interface Response {faces:Box[]; time:number}
-export function cameraReader(emit:(value:Sample|null)=>void,notify:(message:string)=>void,onFailure:(error:Error)=>void,policy:TargetPolicy='sticky',initialAspect=9/16){
+export function cameraReader(emit:(value:Sample|null)=>void,notify:(message:string)=>void,onFailure:(error:Error)=>void,policy:TargetPolicy='sticky',initialAspect=9/16,onScan?:(boxes:Box[],time:number)=>void){
   const small=document.createElement('canvas');
   small.width=160;small.height=90;
   const fine=document.createElement('canvas');
@@ -382,6 +387,7 @@ export function cameraReader(emit:(value:Sample|null)=>void,notify:(message:stri
         lateWorkMs=0;
         budget.record(cost);
         lock.observe(data.faces,data.time,snapshot);
+        onScan?.(data.faces.filter(usableBox).slice(0,8),data.time);
       }else lateWorkMs+=cost;
       snapshot.fill(0);
     };
@@ -431,6 +437,7 @@ export function cameraReader(emit:(value:Sample|null)=>void,notify:(message:stri
         lo=Math.min(lo,raw[i]);hi=Math.max(hi,raw[i]);
       }
       if(hi-lo<6){
+        onScan?.([],frameTime);
         // Keep capture deadlines running and invalidate stale confirmation
         // frames without drawing the larger canvas or dispatching a scan.
         lock.read(raw,frameTime);

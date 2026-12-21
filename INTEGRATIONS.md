@@ -1,6 +1,6 @@
 # 3D Anything integrations
 
-Use Node 22 or newer. From a checkout run `npm ci`, `npm run build:packages` and `npm pack ./dist/packages/dom`. Install the resulting local archive in your project with `npm install ./3d-anything-dom-0.3.33.tgz`. Repeat for react, r3f or depth. The scoped names below are local packages. No npm registry publication is required. Alternatively, run `npm pack` at the root and install that archive for all four entry points. Replace `@3d-anything/dom` with `3d-anything/dom`, and similarly for the others.
+Use Node 22 or newer. From a checkout run `npm ci`, `npm run build:packages` and `npm pack ./dist/packages/dom`. Install the resulting local archive in your project with `npm install ./3d-anything-dom-0.3.34.tgz`. Repeat for react, r3f or depth. The scoped names below are local packages. No npm registry publication is required. Alternatively, run `npm pack` at the root and install that archive for all four entry points. Replace `@3d-anything/dom` with `3d-anything/dom`, and similarly for the others.
 
 Run in a browser on HTTPS or localhost. Allow blob workers. Call start from a click and handle camera denial. Pointer movement works without permission. The examples use one viewer and unscaled, screen-aligned coordinates. Release each view on unmount.
 
@@ -185,3 +185,9 @@ Call `view.dispose()` on teardown to remove handlers and restore translations. C
 Press M in the demo. Once per second the panel flags low coverage, slow processing, irregular display frames or high capture delay when available. It cannot confirm who is being tracked. Resolution uses frame cadence as an indirect rendering load signal plus camera processing P95, not a GPU utilization counter.
 
 Use `npm run bench:tracking` for repeatable synthetic detector and motion checks. The focused scan benchmark isolates the fast path. Live tracking still schedules full scans on edge changes, crowds and uncertain matches, or at the first scan due at least 660 ms after a full scan. Geometry IDs are temporary and can be ambiguous during overlaps. Only one view is rendered.
+
+### Recent face candidates
+
+Read `controller.candidates` on DOM and spatialize controllers for a copy of the most recent local detections. Each item has normalized unmirrored x and y plus size in frame widths. Up to eight boxes expire after 700 ms. Order is temporary and conveys no identity. Select with `controller.selectTarget(box.x, box.y)`. Explicit choices require reselection after expiry, including Auto. Call `reacquire()` to clear the choice.
+
+For low-delay cameras try `responsive: true` in spatialize or set `motion.responsive = true` on a continuous Motion instance. The default is off.

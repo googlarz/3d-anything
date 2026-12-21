@@ -394,3 +394,14 @@ test('reversed, sideways and crowd motion cannot use the extended confirmation g
     check(p.read(portrait()),0,0);
   }
 });
+
+test('a displaced return after a textured occluder confirms on its second frame',()=>{
+  for(const dx of [-36,-28,28,36]){
+    const p=new Patch();
+    p.read(portrait());
+    const cover=Uint8Array.from({length:14400},(_,i)=>(i*31)%251);
+    assert.equal(p.read(cover),null);
+    assert.equal(p.read(portrait(dx)),null);
+    check(p.read(portrait(dx)),dx,0);
+  }
+});

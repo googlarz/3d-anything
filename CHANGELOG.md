@@ -1,3 +1,11 @@
+# 3D Anything 0.3.34
+
+- Number recent detections in the mirrored preview. Focus it and press a number then Enter to select a nearby viewer. Reject stale or ambiguous numbered choices. DOM and spatialize expose short-lived candidate snapshots.
+- Preserve explicit Auto selections across occlusion and rotation by requiring reselection after expiry. Resolve precise clicks between close boxes. Recenter or change depth without restarting a healthy lock. Shift+R clears the selection.
+- Hold the perspective with H while capture continues. Resume with H or end capture with Stop camera.
+- Accelerate stable calibration, search earlier after textured occlusion and offer opt-in Extra prediction for low-delay input.
+- Synthetic tests only. Physical camera performance remains unverified.
+
 # 3D Anything 0.3.33
 
 - Keep a tied viewer from falling through to a third face. Discard ambiguous split predictions, reject sudden foreground scale jumps and reserve a slot for the selected track within its existing 1.2 second lifetime.

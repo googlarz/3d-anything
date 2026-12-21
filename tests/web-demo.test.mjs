@@ -43,7 +43,7 @@ test('offline HTML starts camera, locks on, bridges loss and reacquires in the s
       return surface;
     }
   };
-  let stall=false,late,processing=30,delay=200;
+  let people=false,stall=false,late,processing=30,delay=200;
   class Worker {
     constructor(){
       this.context={self:{postMessage:data=>this.onmessage({data})},atob};
@@ -51,6 +51,10 @@ test('offline HTML starts camera, locks on, bridges loss and reacquires in the s
     }
     postMessage(data){
       runs++;
+      if(people){
+        this.onmessage({data:{time:data.time,faces:[.3,.7].map(x=>({x,y:.5,size:.16}))}});
+        return;
+      }
       if(stall){late=()=>this.onerror?.();return}
       t+=processing;
       this.context.self.onmessage({data});
@@ -97,6 +101,13 @@ test('offline HTML starts camera, locks on, bridges loss and reacquires in the s
     for(let i=1;i<=30;i++)step(128+i);
     assert.ok(pose[0]<-.035);
     const previous=pose[0];
+    element('hold').onclick();
+    for(let i=1;i<=8;i++)step(158-i);
+    assert.equal(element('status').textContent,'View held · camera on');
+    assert.equal(pose[0],previous);
+    element('hold').onclick();
+    for(let i=1;i<=8;i++)step(150+i);
+    assert.equal(element('status').textContent,'Tracking live');
     for(let i=0;i<12;i++)step(null);
     assert.equal(element('status').textContent,'Holding position');
     assert.ok(Math.abs(pose[0]-previous)<.02);
@@ -151,6 +162,15 @@ test('offline HTML starts camera, locks on, bridges loss and reacquires in the s
     const advance=()=>{t+=50;frame(t,{captureTime:t});render(t)};
     for(let i=0;i<32;i++)advance();
     assert.equal(element('status').textContent,'Tracking live');
+    const previousWorker=terminated;
+    element('depth').checked=true;
+    element('depth').onchange();
+    assert.equal(terminated,previousWorker);
+    for(let i=0;i<12;i++)advance();
+    element('reset').onclick();
+    assert.equal(terminated,previousWorker);
+    for(let i=0;i<12;i++)advance();
+    assert.equal(element('status').textContent,'Tracking live');
     const before=runs;
     video.videoHeight=480;
     advance();
@@ -173,6 +193,21 @@ test('offline HTML starts camera, locks on, bridges loss and reacquires in the s
     assert.equal(element('guide').style.left,'60%');
     assert.ok(Math.abs(parseFloat(element('guide').style.top)-55)<.001);
     assert.equal(element('status').textContent,'Finding viewer');
+    people=true;
+    for(let i=0;i<6;i++)advance();
+    assert.equal(element('targets').hidden,false);
+    picker.onkeydown({key:'1',preventDefault(){},stopPropagation(){}});
+    assert.equal(element('aim').style.left,'30%');
+    picker.onkeydown({key:'2',preventDefault(){},stopPropagation(){}});
+    assert.equal(element('aim').style.left,'70%');
+    t+=750;
+    element('preview').onclick({target:picker,detail:0});
+    assert.match(element('hint').textContent,/moved/);
+    for(let i=0;i<5;i++)advance();
+    picker.onkeydown({key:'2',preventDefault(){},stopPropagation(){}});
+    element('preview').onclick({target:picker,detail:0});
+    assert.equal(element('guide').style.left,'70%');
+    assert.equal(element('targets').hidden,true);
     element('showPreview').checked=false;
     element('showPreview').onchange();
     assert.equal(picker.hidden,true);

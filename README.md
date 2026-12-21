@@ -1,6 +1,6 @@
-# 3D Anything 0.3.33
+# 3D Anything 0.3.34
 
-[Open live demo](https://googlarz.github.io/3d-anything/) · [Integration examples](INTEGRATIONS.md) · [Download standalone demo](https://github.com/googlarz/3d-anything/releases/download/v0.3.33/3D-Anything.html)
+[Open live demo](https://googlarz.github.io/3d-anything/) · [Integration examples](INTEGRATIONS.md) · [Download standalone demo](https://github.com/googlarz/3d-anything/releases/download/v0.3.34/3D-Anything.html)
 
 A single-viewer head-coupled perspective prototype. Move sideways to reveal surfaces behind an occluder. Objects on the physical screen plane stay fixed. Both eyes see the same image.
 
@@ -23,6 +23,10 @@ Pointer movement works immediately. For production, self-host the script from a 
 **Offline web demo** — download `3D-Anything.html` and open it directly in a modern desktop browser with WebGL 2 and local camera support. Use a separate window if an embedded preview blocks permission. Choose **Start camera**, allow video and face the centre briefly. Move sideways about 10 cm. Select **Recenter** after moving your chair. The default **Auto** runs Face lock in a local worker. If a worker cannot run, it switches to Manual target in the same camera session. Centre yourself in the guide. Manual target tracks texture and can follow the background. The native bridge uses Apple Vision. The demo releases the camera when hidden or stopped.
 
 **Motion** — start with **Smooth**. Choose **Steady** for extra damping or **Fast** for quicker response. Leave **Track depth** off for a stable distance. Click a face in the mirrored preview to select a viewer. The tracker matches regions of the image and can switch viewers after a full occlusion. It briefly holds the last pose through missing samples, then eases home. This does not imply continuous detection. Press M for frame rate, frame interval p95, valid sample rate and longest gap in each reporting window. The session totals start at the first valid sample. A miss run counts consecutive unmatched samples once. The separate interval counter increments once when more than 200 ms pass between valid samples, including an ongoing gap. Valid percentage measures received samples, so a stalled camera can still show 100% alongside a long gap. These describe frame delivery and sample availability, not sensor latency or identity.
+
+**Multiple viewers** — focus the preview, press a displayed number (left to right), then Enter. Numbers mark recent positions and can change. Arrows adjust the aim. A deliberate selection in Auto waits for another choice after the lock expires. R recenters a live viewer or restarts a lost search. Shift+R starts a fresh search even while tracking. Changing depth recalibrates without dropping the chosen viewer.
+
+**Hold view** — use H or Settings to freeze the perspective. Capture and tracking continue. Press H again to resume, or Stop camera to end capture. **Extra prediction** is optional for prompt 30–60 Hz input. It can reduce motion lag at the cost of slightly higher error on reversals.
 
 **Explore** — move the pointer or drag on touchscreens. Use 1–5 or the arrow keys to browse scenes, R to recenter and F for fullscreen. Open `examples/Aurora.glb` to try an imported model. Drag to rotate and scroll to zoom. See [embedding and model support](ELEMENT.md).
 

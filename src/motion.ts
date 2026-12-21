@@ -36,6 +36,7 @@ export class Motion {
   private seen = -Infinity;
   private eye = home;
 
+  responsive=false;
   private period=1000/30;
   private sampleInterval=0;
   private delay=0;
@@ -137,7 +138,11 @@ export class Motion {
       this.seen = nowMs;
       this.candidates.push({ x, y, span });
       const moving=this.initial.length>=10&&nowMs-this.initial[0].at>=1100;
-      if (moving || (nowMs-this.start>=(this.continuous?310:400)&&this.candidates.length>=6)) {
+      // A tightly clustered neutral pose can start sooner. Keep the
+      // full window for head motion, zoom, sparse capture and noisy input.
+      const steady=this.continuous && nowMs-this.start>=180 && this.candidates.length>=7 &&
+        this.candidates.every(p=>Math.hypot(p.x-x,p.y-y)<.003 && Math.abs(p.span/span-1)<.025);
+      if (steady || moving || (nowMs-this.start>=(this.continuous?310:400)&&this.candidates.length>=6)) {
         if(moving)this.candidates=this.initial;
         this.baseline = {
           x: median(this.candidates.map(p => p.x)),
@@ -271,7 +276,10 @@ export class Motion {
     const boost=clamp((41-this.period)/8,0,1)*8;
     // Use a bounded fraction of measured transport delay for moving
     // tracks. Retain the displacement cap and the stale-frame fade.
-    const lead=Math.min(38+extra+Math.min(6,compensation*.12)*clamp((50-this.period)/15,0,1),elapsed+9+boost*clamp((38-elapsed)/12,0,1))
+    // Advance a fraction of a capture interval on prompt, regular feeds.
+    // Fade out at slow rates or when transport compensation takes over.
+    const ahead=this.responsive?clamp((43-this.period)/10,0,1)*clamp(this.period*.30-1,4,9)*clamp(1-this.delay/30,0,1):0;
+    const lead=Math.min(38+ahead*.6+extra+Math.min(6,compensation*.12)*clamp((50-this.period)/15,0,1),elapsed+9+ahead+boost*clamp((38-elapsed)/12,0,1))
       *clamp((120-age)/(72-extra),0,1);
     const factor=Math.min(1,Math.hypot(this.speed.x,this.speed.y)/.00005);
     p.x+=clamp(this.speed.x*lead*factor,-.0285,.0285);

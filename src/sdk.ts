@@ -16,6 +16,7 @@ export interface SpatialOptions {
   tracking?:'auto'|'face'|'manual'|'mediapipe';
   /** Enable approximate distance from face size for offline tracking. */
   trackDepth?:boolean;
+  responsive?:boolean;
   smoothing?:'fast'|'smooth'|'steady';
   onStatus?:(message:string)=>void;
   frameAspect?:number;
@@ -43,6 +44,7 @@ export function spatialize(options:SpatialOptions){
   }
   const tracking=new TrackingController();
   return {
+    get candidates(){return tracking.candidates},
     get status(){return tracking.status},
     get trackingMode(){return tracking.trackingMode},
     get lastSeenMs(){return tracking.lastSeenMs},
@@ -106,6 +108,7 @@ export function spatialize(options:SpatialOptions){
     push(sample:Sample|null,now=performance.now(),arrival=now){check();motion.push(sample,now,arrival)},
     update(now=performance.now()){
       check();
+      motion.responsive=!!options.responsive;
       const goal=motion.read(now);
       const eye=stream?display.step(goal,now,smooth[options.smoothing??'smooth']):goal;
       owner.apply(eye,options.width,options.height);

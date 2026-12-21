@@ -1,8 +1,9 @@
 import {Motion, DisplayMotion} from '../dist/motion.js';
 // Compare presentation paths under a deterministic 60 Hz render clock. No
 // hardware or end-to-end delay is inferred from this filter-only benchmark.
-export function run(continuous,Hz=30,frequency=.6,noise=.0007,smoothing=1,latency=0,adaptive=false){
+export function run(continuous,Hz=30,frequency=.6,noise=.0007,smoothing=1,latency=0,adaptive=false,responsive=false){
   const motion=new Motion(9/16,continuous),display=new DisplayMotion();
+  motion.responsive=responsive;
   let next=0,seed=43;
   const goal=t=>t<1000?0:.088*Math.sin((t-1000)/1000*frequency*2*Math.PI);
   const random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296-.5)*2;

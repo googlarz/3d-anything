@@ -669,3 +669,42 @@ test('recovery duration starts at the first missed sample',()=>{
   for(const t of [0,40,80,140,200,230])c.sample(t,[0,140,230].includes(t));
   assert.equal(c.recoveries,2);assert.equal(c.worstRecoveryMs,100);
 });
+
+test('stable neutral calibration completes in 180–200ms without rushing motion',()=>{
+  for(const hz of [30,60,120]){
+    const steady=new Motion(1,true),moving=new Motion(1,true);
+    for(let i=0;i<=hz/5;i++){
+      steady.push({...base,x:.5+.001*Math.sin(i)},1000*i/hz);
+      moving.push({...base,x:.5+.02*Math.sin(i)},1000*i/hz);
+    }
+    assert.ok(steady.ready);assert.equal(moving.ready,false);
+  }
+});
+test('regular low-delay tracking reduces simulated presentation lag',()=>{
+  for(const hz of [30,60]){
+    const r=run(true,hz,.6,.0007,1.15,0,true,true);
+    assert.ok(r.rmseMM<1.2&&r.roughnessMM<.31);
+    assert.ok(r.lagMs<=(hz===30?33:41),JSON.stringify(r));
+  }
+});
+test('an exact click can disambiguate close centers but a midpoint cannot',()=>{
+  for(const x of [.5,.53,.515]){
+    const lock=new FaceLock(),g=frame(),pair=[box,{...box,x:.53}];
+    lock.choose(x,.5,0);
+    for(const t of [50,100])lock.observe(pair.reverse(),t,g);
+    const s=lock.read(g,110);
+    if(x===.515)assert.equal(s,null);else assert.ok(s&&Math.abs(s.x-x)<.001);
+  }
+});
+test('explicit Auto selection cannot pass to a new solo visitor after expiry',()=>{
+  const lock=new FaceLock(),g=frame();
+  lock.choose(.5,.5,0);
+  for(const t of [50,100])lock.observe([box],t,g);
+  assert.ok(lock.read(g,110));lock.read(new Uint8Array(g.length),1000);
+  assert.ok(lock.requiresSelection);
+  for(const t of [3000,3200])lock.observe([{...box,x:.75}],t,frame(120));
+  assert.equal(lock.read(frame(120),3210),null);
+  lock.choose(.75,.5,3300);
+  for(const t of [3350,3400])lock.observe([{...box,x:.75}],t,frame(120));
+  assert.ok(lock.read(frame(120),3410));
+});

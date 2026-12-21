@@ -79,3 +79,6 @@ body:is(:fullscreen,.focus) #leave{display:flex}
 #pickFace[hidden]{display:none}
 #aim{display:none;position:absolute;left:50%;top:50%;width:14px;height:14px;transform:translate(-50%,-50%);border:2px solid white;box-shadow:0 0 0 2px black,inset 0 0 0 1px black;border-radius:50%}
 #pickFace:focus-visible #aim{display:block}
+
+#targets span{position:absolute;transform:translate(-50%,-50%);background:#101622dd;color:white;border:1px solid white;border-radius:50%;font:600 12px/20px system-ui;width:22px;text-align:center;box-shadow:0 1px 5px #0009}
+#hold[aria-pressed=true]{color:var(--aqua);border-color:currentColor}

@@ -84,7 +84,10 @@ export class Patch {
     // At 5 Hz the second miss is the last chance to get a candidate
     // confirmed within 700 ms. Keep the third-frame sweep on schedule if
     // this change was only the occluder moving.
-    if(earlySearch && this.lost===1 && !this.quietFrame && !this.pending)return true;
+    if(this.lost===1 && !this.pending && (earlySearch || changed>i*.25) && !this.quietFrame){
+      if(!earlySearch)this.lastSweep=this.lost;
+      return true;
+    }
     if(age>=interval || (age>=1 && this.lost>=1 && returned && !this.pending)){
       this.lastSweep=this.lost;
       return true;

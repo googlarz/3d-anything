@@ -33,6 +33,7 @@
   <canvas tabindex="0" aria-label="Interactive spatial scene. Move the pointer or drag. Use arrow keys to change scenes."></canvas>
   <div class="tag"><i></i><span id="status">Automatic motion</span></div>
   <div id="preview" hidden><video id="feed" muted playsinline></video><span id="guide"></span>
+    <span id="targets" aria-hidden="true" hidden><span id="target0" hidden>1</span><span id="target1" hidden>2</span><span id="target2" hidden>3</span><span id="target3" hidden>4</span><span id="target4" hidden>5</span><span id="target5" hidden>6</span><span id="target6" hidden>7</span><span id="target7" hidden>8</span></span>
     <button id="pickFace" type="button" hidden aria-label="Select face. Move with arrow keys and press Enter or Space to confirm."><span id="aim" aria-hidden="true"></span></button></div>
   <aside id="stats" hidden></aside>
   <div class="title"><small id="number">01 / 05</small><h1 id="name">The Portal</h1></div>
@@ -66,11 +67,13 @@
 <section class="details" id="details" hidden>
   <label>Camera source<select id="provider"><option value="mac">Apple Vision · offline</option><option value="auto">Auto · offline</option><option value="face">Face lock · offline</option><option value="locked">Player lock · offline</option><option value="local">Manual target · offline</option><option value="web">MediaPipe · web</option></select></label>
   <label>Motion<select id="smoothing"><option value=".65">Fast</option><option value="1.15" selected>Smooth</option><option value="1.55">Steady</option></select></label>
+  <label><input id="responsive" type="checkbox">Extra prediction</label>
+  <button id="hold" hidden type="button" aria-pressed="false" title="Hold perspective while tracking stays active (H)">Hold view</button>
   <label id="zoomLabel"><input id="depth" type="checkbox">Track depth</label>
   <label id="previewLabel"><input id="showPreview" type="checkbox" checked>Show preview</label>
   <button id="tour" aria-pressed="false">Play all scenes</button>
   <button id="clear" hidden>Remove model</button>
 </section>
-<footer><span id="hint" role="status">Move your pointer or drag to explore. Scroll to move closer.</span><span>v0.3.33</span></footer>
+<footer><span id="hint" role="status">Move your pointer or drag to explore. Scroll to move closer.</span><span>v0.3.34</span></footer>
 </main><script type="module" src="/dist/app.js"></script>
 </body></html>

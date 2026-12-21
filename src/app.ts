@@ -18,6 +18,15 @@ const preview=el('preview'),guide=el('guide'),details=el('details'),error=el('er
 const file=el('file') as HTMLInputElement;
 const offlineMessage='Move your pointer or drag to explore. Start camera for offline face tracking.';
 const scenes=['The Portal','Afterglow','Facet','Moonrise','Orbit','My model'];
+const hold=el('hold'),responsive=el('responsive') as HTMLInputElement;
+let held=false,lastPose=home();
+function holdView(value:boolean){
+  held=value;
+  hold.textContent=value?'Resume view':'Hold view';
+  hold.setAttribute('aria-pressed',String(value));
+  if(value)tag('View held · camera on','wait');
+}
+hold.onclick=()=>{if(session)holdView(!held)};
 let motion=new Motion(9/16,true),pointer=home(),index=0;
 let session:AbortController|undefined;
 let draw:ReturnType<typeof init>|undefined;
@@ -46,7 +55,7 @@ const ui:{targetPolicy?:'locked'|'sticky';tracking:TrackingController;onAspect:(
     preview.style.aspectRatio=String(1/ratio);
     if(session){
       motion=cameraMotion();resetGuide();
-      if(ui.targetPolicy==='locked'&&tracking.status==='lost'){
+      if(ui.faceLock&&tracking.status==='lost'){
         tag('Click your face or press R','wait');
         hint.textContent='Player lock · The view changed. Click your face in the preview or press R to search again.';
         showingHelp=true;
@@ -96,7 +105,34 @@ function resetGuide(){
 }
 const picker=el('pickFace'),aim=el('aim');
 let aimX=50,aimY=50;
+const targets=el('targets');
+let shown:typeof tracking.candidates=[];
+let nextPreview=0;
+let numbered:typeof shown[number]|undefined;
+function nearbyTarget(box:typeof shown[number]){
+  const ratio=ui.video.videoHeight/ui.video.videoWidth||9/16;
+  const near=tracking.candidates.filter(b=>Math.hypot(box.x-b.x,(box.y-b.y)*ratio)<box.size*.17 &&
+    Math.abs(b.size/box.size-1)<.25);
+  return near.length===1?near[0]:undefined;
+}
+function refreshTargets(time:number){
+  if(picker.hidden||time<nextPreview)return;
+  nextPreview=time+100;
+  const boxes=tracking.candidates.sort((a,b)=>b.x-a.x);
+  if(boxes.length<2){targets.hidden=true;shown=[];return}
+  shown=boxes;
+  targets.hidden=false;
+  for(let i=0;i<8;i++){
+    const marker=el('target'+i),box=boxes[i];
+    marker.hidden=!box;
+    if(box){
+      marker.style.left=100*(1-box.x)+'%';
+      marker.style.top=100*box.y+'%';
+    }
+  }
+}
 function moveAim(x:number,y:number){
+  numbered=undefined;
   aimX=Math.max(0,Math.min(100,x));
   aimY=Math.max(0,Math.min(100,y));
   aim.style.left=aimX+'%';
@@ -105,6 +141,16 @@ function moveAim(x:number,y:number){
 }
 picker.onkeydown=e=>{
   if(e.ctrlKey||e.altKey||e.metaKey)return;
+  if(/^[1-8]$/.test(e.key)&&!picker.hidden&&shown.length){
+    e.preventDefault();e.stopPropagation();
+    const box=shown[Number(e.key)-1];
+    if(box && nearbyTarget(box)){
+      moveAim(Math.round(100*(1-box.x)),Math.round(100*box.y));
+      numbered=box;
+      picker.setAttribute('aria-label','Viewer '+e.key+' of '+shown.length+'. Press Enter to select.');
+    }
+    return;
+  }
   const dx=Number(e.key==='ArrowRight')-Number(e.key==='ArrowLeft');
   const dy=Number(e.key==='ArrowDown')-Number(e.key==='ArrowUp');
   if(!dx&&!dy)return;
@@ -116,6 +162,7 @@ function setPreview(){
   preview.hidden=!session||provider.value==='mac';
   preview.classList.toggle('concealed',!showPreview.checked);
   picker.hidden=preview.hidden||!showPreview.checked||!ui.faceLock;
+  targets.hidden=true;shown=[];nextPreview=0;
   if(picker.hidden)moveAim(50,50);
 }
 showPreview.onchange=setPreview;
@@ -128,6 +175,16 @@ preview.onclick=e=>{
     x=1-(e.clientX-r.left)/r.width;
     y=(e.clientY-r.top)/r.height;
   }else if(picker.hidden)return;
+  else if(numbered){
+    const fresh=nearbyTarget(numbered);
+    if(!fresh){
+      hint.textContent='Viewer moved. Pick a number again or use the arrow keys.';
+      return;
+    }
+    x=fresh.x;y=fresh.y;
+  }
+  numbered=undefined;
+  targets.hidden=true;shown=[];holdView(false);
   motion.reset();resetGuide();
   guide.style.left=(100-100*x)+'%';
   guide.style.top=(100*y)+'%';
@@ -181,7 +238,8 @@ function cameraMotion(){
   const aspect=provider.value==='mac' ? .75 : ratio;
   return new Motion(aspect,true,manual?undefined:{fixedDepth:ui.local&&!depth.checked});
 }
-function recenter(){
+function recenter(force=false){
+  holdView(false);
   if(auto)autoplay(false);
   setTour(false);
   if(session)motion=cameraMotion();else motion.reset();
@@ -190,11 +248,17 @@ function recenter(){
   resetGuide();
   if(session){
     tag('Calibrating','wait');
-    ui.reset?.();
+    if(force||!ui.faceLock||tracking.status!=='tracking')ui.reset?.();
+    else hint.textContent='Hold still to recenter the current viewer.';
   }
 }
-depth.onchange=()=>{if(session&&ui.local)recenter()};
-el('reset').onclick=recenter;
+depth.onchange=()=>{
+  if(session&&ui.local){
+    motion=cameraMotion();ready=false;
+    hint.textContent='Hold still to calibrate depth for the current viewer.';
+  }
+};
+el('reset').onclick=()=>recenter();
 canvas.onpointerdown=e=>{
   if(index!==5||e.button!==0)return;
   drag={x:e.clientX,y:e.clientY,id:e.pointerId};
@@ -252,7 +316,8 @@ window.addEventListener('keydown',e=>{
   if(/^[1-6]$/.test(e.key))select(Number(e.key)-1);
   else if(e.key==='ArrowRight')advance(1);
   else if(e.key==='ArrowLeft')advance(-1);
-  else if(e.key.toLowerCase()==='r')recenter();
+  else if(e.key.toLowerCase()==='r')recenter(e.shiftKey);
+  else if(e.key.toLowerCase()==='h'&&session)holdView(!held);
   else if(e.key.toLowerCase()==='m')el('debug').click();
   else if(e.key.toLowerCase()==='f')void fullscreen();
   else if(e.key===' '&&!(e.target instanceof HTMLButtonElement))el('auto').click();
@@ -303,7 +368,7 @@ window.addEventListener('drop',e=>{
 });
 
 function stop(message='Camera off. Move your pointer to look around.'){
-  session?.abort();session=undefined;
+  session?.abort();session=undefined;holdView(false);hold.hidden=true;
   setPreview();resetGuide();
   provider.disabled=false;pointer=home();
   button.classList.remove('live');
@@ -341,7 +406,7 @@ button.onclick=async()=>{
   if(session)return stop();
   error.hidden=true;
   autoplay(false);
-  session=new AbortController();
+  session=new AbortController();hold.hidden=false;
   const {signal}=session,mac=provider.value==='mac';
   ui.automatic=provider.value==='auto';
   ui.targetPolicy=provider.value==='locked'?'locked':'sticky';
@@ -353,7 +418,7 @@ button.onclick=async()=>{
   };
   ui.local=provider.value==='local'||ui.faceLock;
   preview.classList.toggle('selectable',ui.faceLock);
-  preview.title=ui.faceLock?'Click a face or use arrow keys and Enter':'Mirrored preview';
+  preview.title=ui.faceLock?'Click a face or focus here, use a viewer number or arrows, then Enter':'Mirrored preview';
   resetGuide();setPreview();
   continuity=new Continuity();
   monitor=new Monitor();
@@ -430,15 +495,19 @@ function frame(time:number){
     const t=time*.00088;
     pointer={x:.115*Math.sin(t),y:.045*Math.sin(t*2),z:.6+.07*Math.sin(t*.5)};
   }
+  if(session&&ui.faceLock)refreshTargets(time);
+  motion.responsive=responsive.checked;
   const target=session?motion.read(time):pointer;
   const k=+gain.value;
   const goal={x:target.x*k,y:target.y*k,z:Math.max(.32,.6+(target.z-.6)*k)};
-  const pose=display.step(goal,time,session?Number(smoothing.value)||1:.72);
+  const pose=held?lastPose:display.step(goal,time,session?Number(smoothing.value)||1:.72);
+  lastPose=pose;
   if(index===5)draw.orient(rotation.x,rotation.y,rotation.scale);
   draw(index,pose,time,session?cpuMs:0);
-  if(session&&everDetected){
+  if(held)tag('View held · camera on','wait');
+  else if(session&&tracking.status==='ambiguous')tag('Select your face or press R','wait');
+  else if(session&&everDetected){
     if(ui.targetPolicy==='locked'&&tracking.status==='lost')tag('Click your face or press R','wait');
-    else if(tracking.status==='ambiguous')tag('Select your face or press R','wait');
     else if(time-lastFace>700)tag('Looking for viewer','wait');
     else if(time-lastFace>180&&tracking.status!=='tracking')tag('Holding position','wait');
     else if(!ready)tag('Calibrating','wait');
