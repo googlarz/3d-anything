@@ -152,7 +152,7 @@ body:is(:fullscreen,.focus) #leave{display:flex}
   <button id="tour" aria-pressed="false">Play all scenes</button>
   <button id="clear" hidden>Remove model</button>
 </section>
-<footer><span id="hint" role="status">Move your pointer or drag to explore. Scroll to move closer.</span><span>v0.3.31</span></footer>
+<footer><span id="hint" role="status">Move your pointer or drag to explore. Scroll to move closer.</span><span>v0.3.32</span></footer>
 </main><script>(()=>{const modules={"./viewers.js":function(exports,require){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -160,22 +160,36 @@ exports.Viewers = void 0;
 // Session-local geometry only. Never transfer a selected ID on a tie.
 class Viewers {
     tracks = [];
+    last = -Infinity;
     next = 1;
     selected;
     get selectedLive() { return this.tracks.some(t => t.id === this.selected); }
-    clear() { this.tracks = []; this.selected = undefined; }
+    clear() { this.last = -Infinity; this.tracks = []; this.selected = undefined; }
     update(boxes, time, aspect) {
+        if (!Number.isFinite(time) || time <= this.last)
+            return [];
+        this.last = time;
         const live = this.tracks.filter(t => time - t.time <= 1200);
         const input = boxes.slice(0, 8);
         const edges = live.flatMap(t => input.map((b, i) => {
-            const dt = Math.min(450, time - t.time);
+            // A short jitter burst must not project the next search past the
+            // stationary viewer. Bound extrapolation in face widths.
+            const speed = Math.hypot(t.vx, t.vy * aspect);
+            const dt = Math.min(450, time - t.time, speed ? .75 * t.size / speed : Infinity);
             const d = Math.hypot(b.x - t.x - t.vx * dt, (b.y - t.y - t.vy * dt) * aspect) / t.size;
             return { t, i, cost: d + .5 * Math.abs(Math.log(b.size / t.size)) };
         })).filter(e => e.cost < .9).sort((a, b) => a.cost - b.cost);
+        const merged = new Set();
         const used = new Set(), assigned = new Map();
         for (const { t, i, cost } of edges) {
             if (assigned.has(i) || used.has(t.id))
                 continue;
+            if (merged.has(i))
+                continue;
+            if (edges.some(e => e.i === i && e.t !== t && Math.abs(e.cost - cost) < .06)) {
+                merged.add(i);
+                continue;
+            }
             if (edges.some(e => e.t === t && e.i !== i && Math.abs(e.cost - cost) < .06))
                 continue;
             assigned.set(i, t);
@@ -185,7 +199,7 @@ class Viewers {
             const t = assigned.get(i), dt = t ? Math.max(80, time - t.time) : 1;
             return { ...b, time, id: t?.id ?? this.next++, vx: t ? (b.x - t.x) / dt : 0, vy: t ? (b.y - t.y) / dt : 0 };
         });
-        this.tracks = [...current, ...live.filter(t => !used.has(t.id))].slice(0, 12);
+        this.tracks = [...current.filter((_, i) => !merged.has(i)), ...live.filter(t => !used.has(t.id))].slice(0, 12);
         return current;
     }
 }
@@ -3171,6 +3185,9 @@ class FaceLock {
             this.anchor = undefined;
             this.anchorFrame = undefined;
         }
+        // Only usable detections count towards crowd and recovery decisions.
+        boxes = boxes.filter(b => b.size > .065 && b.size < .7 && b.x > .04 && b.x < .96 && b.y > .05 && b.y < .95);
+        this.anchor = this.anchorFrame = undefined;
         const tracks = this.viewers.update(boxes, time, this.aspect);
         if (boxes.length)
             this.lastCandidate = time;
@@ -3197,8 +3214,6 @@ class FaceLock {
         const prev = this.box;
         let best, cost = Infinity, runnerUp = Infinity;
         for (const box of boxes) {
-            if (!(box.size > .065 && box.size < .7 && box.x > .04 && box.x < .96 && box.y > .05 && box.y < .95))
-                continue;
             const d = prev ? this.distance(box, prev) : Math.hypot(box.x - (this.choice?.x ?? .5), (box.y - (this.choice?.y ?? .5)) * this.aspect);
             if (this.choice && d > box.size * .74)
                 continue;
@@ -4225,7 +4240,7 @@ function frame(time) {
         const processing = tracking.processingP95Ms, delay = tracking.captureToCallbackP95Ms;
         stats.textContent = (session ? (0, monitor_js_1.diagnose)(report, cpuMs, delay) + '\n' : '') + fps + ' FPS · p95 ' + p95 + ' ms' +
             (session ? '\n' + samples + ' samples/s · ' + (coverage ?? 0) + '% valid\nLongest gap ' + gap + ' ms' : '') +
-            (total ? '\nSession ' + total.seconds + 's · ' + total.validPercent + '% valid\nMiss runs ' + continuity.missingRuns + ' · intervals >200ms ' + total.gaps + ' · max ' + total.longestMs + 'ms' : '') +
+            (total ? '\nSession ' + total.seconds + 's · ' + total.validPercent + '% valid\nMiss runs ' + continuity.missingRuns + ' · recovered ' + continuity.recoveries + ' · worst recovery ' + continuity.worstRecoveryMs + 'ms\nIntervals >200ms ' + total.gaps + ' · max ' + total.longestMs + 'ms' : '') +
             '\nXYZ cm  ' + [pose.x, pose.y, pose.z].map(v => (v * 100).toFixed(1)).join('  ') +
             (session ? '\n' + (ui.targetPolicy === 'locked' ? 'Player lock' : ui.faceLock ? 'Face lock' : ui.local ? 'Manual target' : provider.value === 'mac' ? 'Apple Vision' : 'MediaPipe') +
                 (tracking.confidence === null ? '' : ' · match ' + Math.round(100 * tracking.confidence) + '%') +
@@ -4260,7 +4275,11 @@ class Monitor {
     frames = 0;
     maxGap = 0;
     previous = NaN;
+    latest = -Infinity;
     sample(now, valid) {
+        if (!Number.isFinite(now) || now <= this.latest)
+            return;
+        this.latest = now;
         this.received++;
         if (valid) {
             this.seen++;
@@ -4302,20 +4321,33 @@ class Continuity {
     interruptions = 0;
     missing = false;
     misses = 0;
+    latest = -Infinity;
+    missingSince = 0;
+    recovered = 0;
+    worst = 0;
+    get recoveries() { return this.recovered; }
+    get worstRecoveryMs() { return Math.round(this.worst); }
     get missingRuns() { return this.misses; }
     samples = 0;
     valid = 0;
     sample(time, valid) {
-        if (!Number.isFinite(time) || time < this.last)
+        if (!Number.isFinite(time) || time <= this.latest)
             return;
+        this.latest = time;
         if (!Number.isFinite(this.first)) {
             if (!valid)
                 return;
             this.first = this.last = time;
         }
         this.samples++;
-        if (!valid && !this.missing)
+        if (!valid && !this.missing) {
             this.misses++;
+            this.missingSince = time;
+        }
+        if (valid && this.missing) {
+            this.recovered++;
+            this.worst = Math.max(this.worst, time - this.missingSince);
+        }
         this.missing = !valid;
         if (valid) {
             const gap = time - this.last;

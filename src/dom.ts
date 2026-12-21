@@ -115,28 +115,39 @@ export function createController(surface:HTMLElement, onError?:(error:Error)=>vo
 
 export function enable(root:HTMLElement=document.body, shared?:Controller){
   const controller=shared??createController(root);
-  const layers=new Map<HTMLElement,{depth:number;translate:string;priority:string;painted?:string}>();
+  type Layer={depth:number;translate:string;priority:string;painted?:string;x?:number;y?:number};
+  const layers=new Map<HTMLElement,Layer>();
+  let disposed=false;
   function paint({x,y}:View){
     for(const [el,state] of layers){
       const style=el.style;
       if(state.painted!==undefined&&(style.translate!==state.painted||style.getPropertyPriority('translate'))){
         state.translate=style.translate;
         state.priority=style.getPropertyPriority('translate');
-      }
+      }else if(state.x===x&&state.y===y)continue;
+      state.x=x;state.y=y;
       style.translate=(-x*state.depth)+'px '+(y*state.depth)+'px';
       state.painted=style.translate;
     }
   }
-  function restore(){
-    for(const [el,state] of layers){
+  function release(el:HTMLElement,state:Layer){
       if(el.style.translate===state.painted&&!el.style.getPropertyPriority('translate'))
         el.style.setProperty('translate',state.translate,state.priority);
-    }
+  }
+  function restore(){
+    for(const [el,state] of layers)release(el,state);
     layers.clear();
   }
   function refresh(){
-    restore();
+    if(disposed)return;
+    for(const [el,state] of layers){
+      if(!root.contains(el)||Number(el.dataset.depth)!==state.depth){
+        release(el,state);
+        layers.delete(el);
+      }
+    }
     for(const el of root.querySelectorAll<HTMLElement>('[data-depth]')){
+      if(layers.has(el))continue;
       const depth=Number(el.dataset.depth);
       if(!Number.isFinite(depth)||!depth)continue;
       layers.set(el,{depth,translate:el.style.translate,priority:el.style.getPropertyPriority('translate')});
@@ -155,5 +166,5 @@ export function enable(root:HTMLElement=document.body, shared?:Controller){
     throw error;
   }
   return {controller,refresh,start:controller.start,stop:controller.stop,recenter:controller.recenter,reacquire:controller.reacquire,
-    dispose(){observer.disconnect();off?.();restore();if(!shared)controller.dispose()}};
+    dispose(){disposed=true;observer.disconnect();off?.();restore();if(!shared)controller.dispose()}};
 }

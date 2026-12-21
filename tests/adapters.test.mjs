@@ -225,3 +225,29 @@ test('DOM cleanup respects newer host translations and rolls back a failed subsc
   assert.throws(()=>enable(root,dead),/disposed/);
   assert.equal(layer.style.translate,'27px');
 });
+
+test('stationary frames avoid repeated translate writes',t=>{
+  const root=dom(t),shared=source();
+  root.innerHTML='<i data-depth="10"></i>';
+  const view=enable(root,shared),style=root.firstChild.style;
+  const descriptor=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(style),'translate');
+  let writes=0;
+  Object.defineProperty(style,'translate',{get:()=>descriptor.get.call(style),set:v=>{writes++;descriptor.set.call(style,v)}});
+  for(let i=0;i<120;i++)shared.move(.1);
+  assert.equal(writes,1);view.dispose();
+});
+test('unrelated subtree changes leave existing layers untouched',async t=>{
+  const root=dom(t),shared=source();
+  root.innerHTML='<i data-depth="10"></i>';
+  const view=enable(root,shared),changes=new MutationObserver(()=>{});
+  changes.observe(root.firstChild,{attributes:true});
+  root.append(document.createElement('span'));
+  await Promise.resolve();
+  assert.equal(changes.takeRecords().length,0);view.dispose();
+});
+test('refresh cannot repaint after disposal',t=>{
+  const root=dom(t),shared=source();
+  root.innerHTML='<i data-depth="10"></i>';
+  const view=enable(root,shared);
+  view.dispose();view.refresh();assert.equal(root.firstChild.style.translate,'');
+});

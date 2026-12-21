@@ -647,3 +647,25 @@ test('the original viewer remains tracked after outliving a geometry ID during a
     if(t%300===0)lock.observe(crowd,t,g);
   }
 });
+
+test('invalid boxes cannot suppress focused scanning',()=>{
+  const lock=new FaceLock(),g=frame();
+  for(const t of [0,100])lock.observe([box,{...box,x:NaN}],t,g);
+  assert.ok(lock.read(g,110));assert.ok(lock.region);
+});
+test('a later ambiguous scan cancels an unconsumed seed',()=>{
+  const lock=new FaceLock(),g=frame();
+  for(const t of [0,100])lock.observe([box],t,g);
+  lock.observe([{...box,x:.43},{...box,x:.57}],150,g);
+  assert.equal(lock.read(g,160),null);
+});
+test('a late valid callback cannot end a newer miss',()=>{
+  const c=new Continuity();
+  c.sample(10,true);c.sample(300,false);c.sample(250,true);c.sample(350,false);
+  assert.equal(c.missingRuns,1);assert.equal(c.summary(350).validPercent,33.3);
+});
+test('recovery duration starts at the first missed sample',()=>{
+  const c=new Continuity();
+  for(const t of [0,40,80,140,200,230])c.sample(t,[0,140,230].includes(t));
+  assert.equal(c.recoveries,2);assert.equal(c.worstRecoveryMs,100);
+});

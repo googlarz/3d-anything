@@ -75,3 +75,25 @@ test('data-auto mounts on script insertion and never requests camera access',()=
     view.dispose();
   }finally{w.close()}
 });
+
+const face=x=>({x,y:.5,size:.2});
+test('merged detection cannot inherit either viewer in either order',()=>{
+  for(const order of [[.42,.58],[.58,.42]]){
+    const v=new Viewers(),initial=v.update(order.map(face),0,1);
+    for(let i=1;i<=16;i++){
+      const [merged]=v.update([face(.5)],i*50,1);
+      assert.ok(!initial.some(t=>t.id===merged.id));
+    }
+    assert.deepEqual(v.update(order.map(face),900,1).map(t=>t.id),initial.map(t=>t.id));
+  }
+});
+test('rapid correction followed by a detector pause retains a stationary viewer',()=>{
+  const v=new Viewers(),[first]=v.update([face(.4)],0,1);
+  v.update([face(.45)],50,1);
+  assert.equal(v.update([face(.45)],500,1)[0].id,first.id);
+});
+test('a stale observation cannot rewind geometry',()=>{
+  const v=new Viewers(),[first]=v.update([face(.4)],100,1);
+  assert.deepEqual(v.update([face(.52)],50,1),[]);
+  assert.equal(v.update([face(.4)],400,1)[0].id,first.id);
+});

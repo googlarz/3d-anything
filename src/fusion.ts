@@ -115,6 +115,9 @@ export class FaceLock {
       this.anchor=undefined;
       this.anchorFrame=undefined;
     }
+    // Only usable detections count towards crowd and recovery decisions.
+    boxes=boxes.filter(b=>b.size>.065&&b.size<.7&&b.x>.04&&b.x<.96&&b.y>.05&&b.y<.95);
+    this.anchor=this.anchorFrame=undefined;
     const tracks=this.viewers.update(boxes,time,this.aspect);
     if(boxes.length)this.lastCandidate=time;
     // A foreground viewer can fully cover the target between two scans.
@@ -138,7 +141,6 @@ export class FaceLock {
     const prev=this.box;
     let best:Box|undefined, cost=Infinity,runnerUp=Infinity;
     for(const box of boxes){
-      if(!(box.size>.065&&box.size<.7&&box.x>.04&&box.x<.96&&box.y>.05&&box.y<.95))continue;
       const d=prev?this.distance(box,prev):Math.hypot(box.x-(this.choice?.x??.5),(box.y-(this.choice?.y??.5))*this.aspect);
       if(this.choice && d>box.size*.74)continue;
       const ratio=prev?Math.abs(Math.log(box.size/prev.size)):0;

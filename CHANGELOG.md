@@ -1,3 +1,11 @@
+# 3D Anything 0.3.32
+
+- Withhold both geometric IDs during a symmetric merge and preserve the original tracks for separation. Cap motion prediction at 0.75 face widths and discard stale geometry updates.
+- Ignore unusable boxes before crowd detection. Cancel an unread acquisition when a newer ambiguous scan arrives.
+- Skip redundant translation writes, preserve unchanged layers across DOM mutations and make refresh inert after disposal.
+- Reject stale diagnostic samples. Show completed recoveries and the longest time from the first missed sample to the next valid sample. Initial acquisition and pending misses are excluded.
+- Verified with synthetic input and DOM fixtures. Physical camera behavior remains unverified.
+
 # 3D Anything 0.3.31
 
 - Confirm a moving return across two high-confidence frames when the viewer continues in the same direction. Keep the tighter limit for crowds, reversals and sideways changes.

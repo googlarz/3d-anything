@@ -8,7 +8,10 @@ export class Monitor {
   private frames=0;
   private maxGap=0;
   private previous=NaN;
+  private latest=-Infinity;
   sample(now:number,valid:boolean){
+    if(!Number.isFinite(now)||now<=this.latest)return;
+    this.latest=now;
     this.received++;
     if(valid){
       this.seen++;
@@ -47,18 +50,29 @@ export class Continuity {
   private interruptions=0;
   private missing=false;
   private misses=0;
+  private latest=-Infinity;
+  private missingSince=0;
+  private recovered=0;
+  private worst=0;
+  get recoveries(){return this.recovered}
+  get worstRecoveryMs(){return Math.round(this.worst)}
   get missingRuns(){return this.misses}
   private samples=0;
   private valid=0;
 
   sample(time:number,valid:boolean){
-    if(!Number.isFinite(time)||time<this.last)return;
+    if(!Number.isFinite(time)||time<=this.latest)return;
+    this.latest=time;
     if(!Number.isFinite(this.first)){
       if(!valid)return;
       this.first=this.last=time;
     }
     this.samples++;
-    if(!valid&&!this.missing)this.misses++;
+    if(!valid&&!this.missing){this.misses++;this.missingSince=time}
+    if(valid&&this.missing){
+      this.recovered++;
+      this.worst=Math.max(this.worst,time-this.missingSince);
+    }
     this.missing=!valid;
     if(valid){
       const gap=time-this.last;
