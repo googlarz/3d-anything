@@ -1,3 +1,9 @@
+# 3D Anything 0.3.38
+
+- Recover tilted viewers after a gap using the last roll as a local search hint. Require four original corner matches and confirmation on another frame.
+- In a synthetic five-frame interruption, second-frame returns rose from 13/19 to 19/19 with no accepted replacements in 19 trials.
+- Physical camera behavior remains unverified.
+
 # 3D Anything 0.3.37
 
 - Keep following a solo viewer through head turns and uneven capture intervals. Use recent movement to center local searches and verify uncertain returns against all four original corner templates. Keep the existing crowd and relocation limits.

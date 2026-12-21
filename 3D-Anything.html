@@ -158,7 +158,7 @@ body:is(:fullscreen,.focus) #leave{display:flex}
   <button id="tour" aria-pressed="false">Play all scenes</button>
   <button id="clear" hidden>Remove model</button>
 </section>
-<footer><span id="hint" role="status">Move your pointer or drag to explore. Scroll to move closer.</span><span>v0.3.37</span></footer>
+<footer><span id="hint" role="status">Move your pointer or drag to explore. Scroll to move closer.</span><span>v0.3.38</span></footer>
 </main><script>(()=>{const modules={"./viewers.js":function(exports,require){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -2696,6 +2696,17 @@ class Patch {
                 match = pending.angle === undefined
                     ? this.refine(gray, this.search(gray, pending, !nearbyOnly && pending.score >= .94 ? 8 : 5, 1, pending.scale))
                     : this.anchors(gray, pending, true) ?? match;
+            }
+            // After a gap, test the last roll locally before paying for a full
+            // image sweep. The original four tiles and a second frame must agree.
+            if (this.lost >= 3 && !this.pending && prev.angle !== undefined &&
+                match.angle === undefined && match.score < threshold) {
+                const candidate = this.search(gray, prev, nearbyOnly ? 6 : 14, 2, prev.scale, prev.angle);
+                if (candidate.score > .48) {
+                    const fit = this.anchors(gray, { ...candidate, angle: prev.angle }, true);
+                    if (fit)
+                        match = fit;
+                }
             }
             // A returning viewer may have tilted while occluded. Stay inside
             // the crowd gate and verify all four corners before confirmation.

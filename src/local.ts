@@ -422,6 +422,16 @@ export class Patch {
           ? this.refine(gray, this.search(gray, pending, !nearbyOnly && pending.score>=.94 ? 8 : 5, 1, pending.scale))
           : this.anchors(gray, pending, true) ?? match;
       }
+      // After a gap, test the last roll locally before paying for a full
+      // image sweep. The original four tiles and a second frame must agree.
+      if(this.lost>=3 && !this.pending && prev.angle!==undefined &&
+         match.angle===undefined && match.score<threshold){
+        const candidate=this.search(gray,prev,nearbyOnly?6:14,2,prev.scale,prev.angle);
+        if(candidate.score>.48){
+          const fit=this.anchors(gray,{...candidate,angle:prev.angle},true);
+          if(fit)match=fit;
+        }
+      }
       // A returning viewer may have tilted while occluded. Stay inside
       // the crowd gate and verify all four corners before confirmation.
       if(crowdReturn && match.angle===undefined && match.score<threshold){

@@ -95,10 +95,10 @@ test('a remote candidate is discarded when the next frame contradicts it', () =>
 // Approximate a viewer rolling and turning their head, moving their mouth,
 // and briefly covering one eye. Independent moving highlights and a static
 // textured wall make individual image regions unreliable.
-function movingFace(t, { other = false, occluded = false } = {}) {
+function movingFace(t, { other = false, occluded = false, roll=.26, turn=.42 } = {}) {
   const frame = new Uint8Array(160*90);
   const x = 80 + 17*Math.sin(t/12), y = 45 + 8*Math.sin(t/8);
-  const angle = 0.26*Math.sin(t/15), yaw = 0.42*Math.sin(t/13);
+  const angle = roll*Math.sin(t/15), yaw = turn*Math.sin(t/13);
   const c = Math.cos(angle), s = Math.sin(angle), scale = 1 + 0.07*Math.sin(t/11);
   for (let j = 0; j < 90; j++) for (let i = 0; i < 160; i++) {
     const u = ((i-x)*c + (j-y)*s) / (scale*Math.cos(yaw));
@@ -500,5 +500,27 @@ test('motion history cannot carry an old patch across a crowd or a blank frame',
     if(!crowd)assert.equal(p.read(new Uint8Array(14400)),null);
     assert.equal(p.read(portrait(22),false,crowd),null);
     check(p.read(portrait(9),false,crowd),9,0);
+  }
+});
+
+test('after a tilted interruption recover the original and reject a nearby replacement',()=>{
+  const frames=Array.from({length:152},(_,i)=>movingFace(i*.9,{roll:.51,turn:.56}));
+  const blank=new Uint8Array(14400);
+  for(const other of [false,true]){
+    let hits=0;
+    for(let i=12;i<140;i+=7){
+      const p=new Patch();
+      for(let j=0;j<i;j+=2)p.read(frames[j].frame);
+      for(let j=0;j<5;j++)assert.equal(p.read(blank),null);
+      for(let j=i+5;j<=i+6;j++){
+        const {frame,x,y}=other?movingFace(j*.9,{other,roll:.51,turn:.56}):frames[j];
+        const sample=p.read(frame);
+        if(other)assert.equal(sample,null);
+        if(!sample)continue;
+        assert.ok(Math.hypot(sample.x*160-x,sample.y*90-y)<2);
+        if(j===i+6)hits++;
+      }
+    }
+    assert.equal(hits,other?0:19);
   }
 });
