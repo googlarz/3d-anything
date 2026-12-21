@@ -148,13 +148,20 @@ export function init(canvas: HTMLCanvasElement) {
   canvas.addEventListener('webglcontextlost', onLost);
   canvas.addEventListener('webglcontextrestored', onRestored);
 
-  function draw(index: number, p: Eye, time = performance.now(),processingMs=0) {
+  let painted=-1,lastYaw=0,lastPitch=0,lastZoom=1;
+  function draw(index: number, p: Eye, time = performance.now(),processingMs=0,skipUnchanged=false) {
     if (disposed || lost) return;
     const cw = canvas.clientWidth, ch = canvas.clientHeight;
     if (!cw || !ch) return;
     scale = resolution.sample(time,processingMs) * Math.min(1.5, globalThis.devicePixelRatio || 1,
       Math.sqrt(MAX_PIXELS / (cw * ch)));
     const w = Math.max(1, Math.floor(cw * scale)), h = Math.max(1, Math.floor(ch * scale));
+    // Camera capture can continue while the perspective is held or still.
+    // Always sample resolution and size before deciding to reuse the frame.
+    const samePose=p.x===lastX&&p.y===lastY&&p.z===lastZ&&cw===lastWidth&&ch===lastHeight;
+    if(skipUnchanged && active && painted===index && samePose &&
+       w===viewportWidth && h===viewportHeight && canvas.width===w && canvas.height===h &&
+       (index!==MODEL || (yaw===lastYaw && pitch===lastPitch && zoom===lastZoom)))return;
     if (canvas.width !== w) canvas.width = w;
     if (canvas.height !== h) canvas.height = h;
     if(w!==viewportWidth||h!==viewportHeight){
@@ -163,7 +170,7 @@ export function init(canvas: HTMLCanvasElement) {
     }
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     const mesh = meshFor(index);
-    if (!mesh) return;
+    if (!mesh){painted=-1;return}
     if (mesh !== active) {
       gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buffer);
       for (const i of [0,1]) {
@@ -173,7 +180,7 @@ export function init(canvas: HTMLCanvasElement) {
       active = mesh;
     }
     // Keep projection stable across resolution steps and integer rounding.
-    if(p.x!==lastX||p.y!==lastY||p.z!==lastZ||cw!==lastWidth||ch!==lastHeight){
+    if(!samePose){
       const width = Math.min(.52, .32*cw/ch);
       gl.uniformMatrix4fv(pipeline.matrix, false, project(p,width,width*ch/cw,.01,20));
       gl.uniform3f(pipeline.eye,p.x,p.y,p.z);
@@ -181,6 +188,7 @@ export function init(canvas: HTMLCanvasElement) {
     }
     gl.uniform3f(pipeline.rotation,yaw,pitch,index===MODEL?zoom:0);
     gl.drawArrays(gl.TRIANGLES,0,mesh.count);
+    painted=index;lastYaw=yaw;lastPitch=pitch;lastZoom=zoom;
   }
 
   // Keep the source for context restoration. The caller must not mutate it.

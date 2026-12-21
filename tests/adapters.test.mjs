@@ -84,7 +84,11 @@ test('a depth canvas follows its shared controller and stops drawing after dispo
   document.createElement=()=>({getContext:()=>read});
   const canvas={getContext:()=>({createImageData:()=>assert.fail("unexpected third image buffer"),
     putImageData:({data})=>sources.push(data.slice())})};
+  shared.candidates=[{x:.2,y:.6,size:.18}];
+  shared.selectTarget=(x,y)=>x===.2&&y===.6;
   const view=depthView(canvas,{image,depth,strength:.25,controller:shared});
+  assert.deepEqual(view.candidates,shared.candidates);
+  assert.ok(view.selectTarget(.2,.6));
   assert.deepEqual(sources[0],data);
   shared.move(.12);
   assert.equal(sources[1][0],100);
@@ -95,6 +99,8 @@ test('a depth canvas follows its shared controller and stops drawing after dispo
   shared.move(-.12);
   assert.equal(sources.length,4);
   view.dispose();
+  assert.equal(view.selectTarget(.2,.6),false);
+  assert.deepEqual(view.candidates,[]);
   assert.equal(shared.live,false);
 });
 test('controller leaves camera off by default and releases events and frames',t=>{
@@ -250,4 +256,25 @@ test('refresh cannot repaint after disposal',t=>{
   root.innerHTML='<i data-depth="10"></i>';
   const view=enable(root,shared);
   view.dispose();view.refresh();assert.equal(root.firstChild.style.translate,'');
+});
+
+test('DOM and React expose live choices without opening a second stream',async t=>{
+  const host=dom(t),shared=source(),calls=[];
+  shared.candidates=[{x:.2,y:.3,size:.16}];
+  shared.selectTarget=(x,y)=>{calls.push([x,y]);return true};
+  const view=enable(host,shared);
+  assert.deepEqual(view.candidates,shared.candidates);
+  assert.ok(view.selectTarget(.2,.3));view.dispose();
+  assert.equal(view.selectTarget(.2,.3),false);
+  assert.deepEqual(view.candidates,[]);
+  const root=createRoot(host);
+  let api;
+  function App(){api=useParallax(shared);return h('div',{ref:api.ref})}
+  await act(()=>root.render(h(App)));
+  assert.deepEqual(api.candidates,shared.candidates);
+  assert.ok(api.selectTarget(.4,.5));
+  await act(()=>root.unmount());
+  assert.equal(api.selectTarget(.2,.3),false);
+  assert.deepEqual(api.candidates,[]);
+  assert.deepEqual(calls,[[.2,.3],[.4,.5]]);
 });

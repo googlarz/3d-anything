@@ -1,3 +1,10 @@
+# 3D Anything 0.3.39
+
+- Pick a viewer by click or keyboard in the Web Component and React viewer. Follow live, interrupted and lost states in the preview and status region. Recenter preserves the player and Find again restarts the search.
+- Expose fresh candidates and selection on DOM, depth and React parallax handles. Detached views cannot change a shared target.
+- Skip identical WebGL draws in the demo and embedded camera view. Keep checking size, render scale, pose, orientation, model changes and context restoration.
+- Physical camera behavior remains unverified.
+
 # 3D Anything 0.3.38
 
 - Recover tilted viewers after a gap using the last roll as a local search hint. Require four original corner matches and confirmation on another frame.

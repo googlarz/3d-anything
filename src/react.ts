@@ -32,5 +32,7 @@ export function useParallax<T extends HTMLElement=HTMLDivElement>(shared?:Contro
   },[shared]);
   return {ref,start:async()=>{if(!instance.current)throw Error('Attach the parallax ref first');await instance.current.start()},
     stop:()=>instance.current?.stop(),recenter:()=>instance.current?.recenter(),
+    get candidates(){return instance.current?.candidates??[]},
+    selectTarget:(x:number,y:number)=>instance.current?.selectTarget(x,y)??false,
     reacquire:()=>instance.current?.reacquire()};
 }

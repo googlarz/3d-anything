@@ -503,7 +503,7 @@ function frame(time:number){
   const pose=held?lastPose:display.step(goal,time,session?Number(smoothing.value)||1:.72);
   lastPose=pose;
   if(index===5)draw.orient(rotation.x,rotation.y,rotation.scale);
-  draw(index,pose,time,session?cpuMs:0);
+  draw(index,pose,time,session?cpuMs:0,true);
   if(held)tag('View held · camera on','wait');
   else if(session&&tracking.status==='ambiguous')tag('Select your face or press R','wait');
   else if(session&&everDetected){

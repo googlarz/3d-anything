@@ -158,7 +158,7 @@ body:is(:fullscreen,.focus) #leave{display:flex}
   <button id="tour" aria-pressed="false">Play all scenes</button>
   <button id="clear" hidden>Remove model</button>
 </section>
-<footer><span id="hint" role="status">Move your pointer or drag to explore. Scroll to move closer.</span><span>v0.3.38</span></footer>
+<footer><span id="hint" role="status">Move your pointer or drag to explore. Scroll to move closer.</span><span>v0.3.39</span></footer>
 </main><script>(()=>{const modules={"./viewers.js":function(exports,require){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -384,7 +384,8 @@ function init(canvas) {
     }
     canvas.addEventListener('webglcontextlost', onLost);
     canvas.addEventListener('webglcontextrestored', onRestored);
-    function draw(index, p, time = performance.now(), processingMs = 0) {
+    let painted = -1, lastYaw = 0, lastPitch = 0, lastZoom = 1;
+    function draw(index, p, time = performance.now(), processingMs = 0, skipUnchanged = false) {
         if (disposed || lost)
             return;
         const cw = canvas.clientWidth, ch = canvas.clientHeight;
@@ -392,6 +393,13 @@ function init(canvas) {
             return;
         scale = resolution.sample(time, processingMs) * Math.min(1.5, globalThis.devicePixelRatio || 1, Math.sqrt(MAX_PIXELS / (cw * ch)));
         const w = Math.max(1, Math.floor(cw * scale)), h = Math.max(1, Math.floor(ch * scale));
+        // Camera capture can continue while the perspective is held or still.
+        // Always sample resolution and size before deciding to reuse the frame.
+        const samePose = p.x === lastX && p.y === lastY && p.z === lastZ && cw === lastWidth && ch === lastHeight;
+        if (skipUnchanged && active && painted === index && samePose &&
+            w === viewportWidth && h === viewportHeight && canvas.width === w && canvas.height === h &&
+            (index !== MODEL || (yaw === lastYaw && pitch === lastPitch && zoom === lastZoom)))
+            return;
         if (canvas.width !== w)
             canvas.width = w;
         if (canvas.height !== h)
@@ -403,8 +411,10 @@ function init(canvas) {
         }
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
         const mesh = meshFor(index);
-        if (!mesh)
+        if (!mesh) {
+            painted = -1;
             return;
+        }
         if (mesh !== active) {
             gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buffer);
             for (const i of [0, 1]) {
@@ -414,7 +424,7 @@ function init(canvas) {
             active = mesh;
         }
         // Keep projection stable across resolution steps and integer rounding.
-        if (p.x !== lastX || p.y !== lastY || p.z !== lastZ || cw !== lastWidth || ch !== lastHeight) {
+        if (!samePose) {
             const width = Math.min(.52, .32 * cw / ch);
             gl.uniformMatrix4fv(pipeline.matrix, false, (0, core_js_1.project)(p, width, width * ch / cw, .01, 20));
             gl.uniform3f(pipeline.eye, p.x, p.y, p.z);
@@ -426,6 +436,10 @@ function init(canvas) {
         }
         gl.uniform3f(pipeline.rotation, yaw, pitch, index === MODEL ? zoom : 0);
         gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+        painted = index;
+        lastYaw = yaw;
+        lastPitch = pitch;
+        lastZoom = zoom;
     }
     // Keep the source for context restoration. The caller must not mutate it.
     function setModel(data) {
@@ -2983,6 +2997,7 @@ function defineThreeDAnything() {
         static observedAttributes = ['scene'];
         canvas = this.ownerDocument.createElement('canvas');
         toggle = this.ownerDocument.createElement('button');
+        find = this.ownerDocument.createElement('button');
         status = this.ownerDocument.createElement('span');
         preview = this.ownerDocument.createElement('div');
         lifetime;
@@ -3018,8 +3033,10 @@ function defineThreeDAnything() {
         button:disabled { opacity:.5; cursor:default; }
         :focus-visible { outline:2px solid #ffc78e; outline-offset:-3px; }
         div { position:absolute; top:10px; right:10px; width:min(30%,160px); pointer-events:none; }
+        div[role=button] { pointer-events:auto; cursor:crosshair; }
         video { width:100%; display:block; transform:scaleX(-1); border-radius:6px; }
-        div::after { content:''; position:absolute; inset:36% 40%; border:1px solid #a1f2de; }
+        div::after { content:''; position:absolute; width:20%; height:28%; left:var(--x,50%); top:var(--y,50%); transform:translate(-50%,-50%); border:1px dashed #a1f2de; }
+        div[data-live=true]::after { border-style:solid; }
       `;
             const section = this.ownerDocument.createElement('section');
             const footer = this.ownerDocument.createElement('footer');
@@ -3031,15 +3048,66 @@ function defineThreeDAnything() {
             this.toggle.type = reset.type = 'button';
             this.toggle.textContent = 'Start camera';
             reset.textContent = 'Recenter';
-            reset.title = 'Recenter and find the target again';
-            reset.onclick = () => this.reacquire();
+            reset.title = 'Recenter without changing the viewer';
+            reset.onclick = () => this.recenter();
+            this.find.hidden = true;
+            this.find.type = 'button';
+            this.find.textContent = 'Find again';
+            this.find.onclick = () => this.reacquire();
+            this.preview.setAttribute('aria-label', 'Pick a face. Press 1 to 8 from left to right, or Enter for the center.');
+            this.preview.addEventListener('click', e => {
+                if (!this.capture?.choose)
+                    return;
+                const r = this.preview.getBoundingClientRect();
+                if (!r.width || !r.height)
+                    return;
+                const x = 1 - (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+                if (x >= 0 && x <= 1 && y >= 0 && y <= 1)
+                    this.selectTarget(x, y);
+            });
+            this.preview.addEventListener('keydown', e => {
+                if (!this.capture?.choose || e.repeat || e.altKey || e.ctrlKey || e.metaKey)
+                    return;
+                if (e.key === 'Enter' || e.key === ' ')
+                    this.selectTarget(.5, .5);
+                else if (/^[1-8]$/.test(e.key)) {
+                    const box = this.tracker.candidates.sort((a, b) => b.x - a.x)[Number(e.key) - 1];
+                    if (box)
+                        this.selectTarget(box.x, box.y);
+                    else
+                        this.status.textContent = 'No recent face at this position.';
+                }
+                else
+                    return;
+                e.preventDefault();
+            });
+            this.tracker.onTrackingChange(({ status, trackingMode }) => {
+                const face = trackingMode === 'face';
+                this.preview.tabIndex = face ? 0 : -1;
+                this.preview.setAttribute('role', face ? 'button' : 'presentation');
+                this.preview.setAttribute('data-live', String(status === 'tracking'));
+                if (status === 'searching' || status === 'idle') {
+                    this.preview.style.removeProperty('--x');
+                    this.preview.style.removeProperty('--y');
+                }
+                if (!this.session || trackingMode === 'off')
+                    return;
+                const messages = {
+                    idle: help, searching: 'Looking for a viewer', confirming: 'Confirming viewer',
+                    tracking: this.motion.ready ? 'Camera on · local motion' : 'Hold still to calibrate',
+                    uncertain: 'Holding position', recovering: 'Recovering the viewer',
+                    ambiguous: 'Choose your face in the preview or press Find again.',
+                    lost: face ? 'Viewer lost. Pick your face or press Find again.' : 'Target lost. Press Find again.'
+                };
+                this.status.textContent = messages[status];
+            });
             this.toggle.onclick = () => {
                 if (this.session)
                     this.stopCamera();
                 else
                     void this.startCamera().catch(() => { });
             };
-            footer.append(this.toggle, reset, this.status);
+            footer.append(this.toggle, reset, this.find, this.status);
             section.append(this.canvas, this.preview, footer);
             root.append(style, section);
         }
@@ -3171,7 +3239,7 @@ function defineThreeDAnything() {
             this.frame = requestAnimationFrame(time => {
                 this.frame = undefined;
                 const pose = this.session ? this.display.step(this.motion.read(time), time, 1.15) : this.pointer;
-                this.draw?.(this.model ? 5 : this.scene, pose, time);
+                this.draw?.(this.model ? 5 : this.scene, pose, time, 0, !!this.session);
                 if (this.session)
                     this.invalidate();
             });
@@ -3190,6 +3258,7 @@ function defineThreeDAnything() {
             const video = this.ownerDocument.createElement('video');
             video.setAttribute('aria-hidden', 'true');
             this.preview.replaceChildren(video);
+            this.find.hidden = false;
             this.preview.hidden = false;
             const capture = this.capture = {
                 video, tracking: this.tracker,
@@ -3209,9 +3278,13 @@ function defineThreeDAnything() {
             this.starting = (0, browser_js_1.startBrowser)((sample, time) => {
                 if (session.signal.aborted)
                     return;
+                if (sample && capture.faceLock) {
+                    this.preview.style.setProperty('--x', (1 - sample.x) * 100 + '%');
+                    this.preview.style.setProperty('--y', sample.y * 100 + '%');
+                }
                 // Keep depth fixed, as changes to patch scale can also indicate head rotation.
                 this.motion.push(sample && { ...sample, span: .115 }, time, performance.now());
-                if (this.motion.ready && this.status.textContent !== 'Camera on · local motion') {
+                if (sample && this.tracker.status === 'tracking' && this.motion.ready && this.status.textContent !== 'Camera on · local motion') {
                     this.status.textContent = 'Camera on · local motion';
                 }
             }, fail, session.signal, undefined, capture).then(() => {
@@ -3226,6 +3299,7 @@ function defineThreeDAnything() {
         stopCamera() {
             const previous = this.session;
             this.session = this.starting = this.capture = undefined;
+            this.find.hidden = true;
             this.preview.replaceChildren();
             this.preview.hidden = true;
             this.toggle.textContent = 'Start camera';
@@ -3233,6 +3307,15 @@ function defineThreeDAnything() {
                 this.status.textContent = help;
             this.recenter();
             previous?.abort();
+        }
+        selectTarget(x, y) {
+            if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x > 1 || y < 0 || y > 1)
+                throw RangeError('Expected normalized video coordinates');
+            if (!this.capture?.choose || this.tracker.trackingMode !== 'face')
+                return false;
+            this.recenter();
+            this.capture.choose(x, y);
+            return true;
         }
         reacquire() {
             this.recenter();
@@ -3242,6 +3325,8 @@ function defineThreeDAnything() {
             this.drag = undefined;
             this.pointer = home();
             this.motion.reset();
+            if (this.session && this.tracker.status === 'tracking')
+                this.status.textContent = 'Hold still to calibrate';
             this.display = new motion_js_1.DisplayMotion();
             this.invalidate();
         }
@@ -4519,7 +4604,7 @@ function frame(time) {
     lastPose = pose;
     if (index === 5)
         draw.orient(rotation.x, rotation.y, rotation.scale);
-    draw(index, pose, time, session ? cpuMs : 0);
+    draw(index, pose, time, session ? cpuMs : 0, true);
     if (held)
         tag('View held · camera on', 'wait');
     else if (session && tracking.status === 'ambiguous')

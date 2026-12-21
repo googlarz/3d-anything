@@ -81,7 +81,10 @@ export function depthView(canvas:HTMLCanvasElement,options:DepthOptions){
     warp(original.data,map,pixels,w,h,dx,dy);
     ctx!.putImageData(depthPixels,0,0);
   }
+  let disposed=false;
   const off=controller.subscribe(paint);
   return {controller,get renderer(){return gpu?'webgl2':'cpu'},start:controller.start,stop:controller.stop,recenter:controller.recenter,reacquire:controller.reacquire,
-    dispose(){off();gpu?.dispose();gpu=undefined;if(!options.controller)controller.dispose()}};
+    get candidates(){return disposed?[]:controller.candidates},
+    selectTarget:(x:number,y:number)=>!disposed&&controller.selectTarget(x,y),
+    dispose(){disposed=true;off();gpu?.dispose();gpu=undefined;if(!options.controller)controller.dispose()}};
 }

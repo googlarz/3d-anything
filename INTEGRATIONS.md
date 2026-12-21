@@ -1,6 +1,6 @@
 # 3D Anything integrations
 
-Use Node 22 or newer. From a checkout run `npm ci`, `npm run build:packages` and `npm pack ./dist/packages/dom`. Install the resulting local archive in your project with `npm install ./3d-anything-dom-0.3.38.tgz`. Repeat for react, r3f or depth. The scoped names below are local packages. No npm registry publication is required. Alternatively, run `npm pack` at the root and install that archive for all four entry points. Replace `@3d-anything/dom` with `3d-anything/dom`, and similarly for the others.
+Use Node 22 or newer. From a checkout run `npm ci`, `npm run build:packages` and `npm pack ./dist/packages/dom`. Install the resulting local archive in your project with `npm install ./3d-anything-dom-0.3.39.tgz`. Repeat for react, r3f or depth. The scoped names below are local packages. No npm registry publication is required. Alternatively, run `npm pack` at the root and install that archive for all four entry points. Replace `@3d-anything/dom` with `3d-anything/dom`, and similarly for the others.
 
 Run in a browser on HTTPS or localhost. Allow blob workers. Call start from a click and handle camera denial. Pointer movement works without permission. The examples use one viewer and unscaled, screen-aligned coordinates. Release each view on unmount.
 
@@ -189,5 +189,7 @@ Use `npm run bench:tracking` for repeatable synthetic detector and motion checks
 ### Recent face candidates
 
 Read `controller.candidates` on DOM and spatialize controllers for a copy of the most recent local detections. Each item has normalized unmirrored x and y plus size in frame widths. Up to eight boxes expire after 700 ms. Order is temporary and conveys no identity. Select with `controller.selectTarget(box.x, box.y)`. Explicit choices require reselection after expiry, including Auto. Call `reacquire()` to clear the choice.
+
+The handles returned by `enable()`, `depthView()` and `useParallax()` also expose `candidates` and `selectTarget(x, y)`. Read candidates at selection time. Disposed views and detached React refs return an empty list and decline selections. For the Web Component and React viewer ref, use `viewer.tracking.candidates` and `viewer.selectTarget(x, y)`.
 
 For low-delay cameras try `responsive: true` in spatialize or set `motion.responsive = true` on a continuous Motion instance. The default is off.

@@ -12,7 +12,8 @@ export interface ThreeDAnythingElement extends HTMLElement {
   stopCamera(): void;
   recenter(): void;
   reacquire(): void;
-  readonly tracking: Pick<TrackingController,'status'|'trackingMode'|'lastSeenMs'|'confidence'|'processingP95Ms'|'captureToCallbackP95Ms'|'onTrackingChange'>;
+  selectTarget(x:number,y:number):boolean;
+  readonly tracking: Pick<TrackingController,'candidates'|'status'|'trackingMode'|'lastSeenMs'|'confidence'|'processingP95Ms'|'captureToCallbackP95Ms'|'onTrackingChange'>;
 }
 
 declare global {
@@ -34,6 +35,7 @@ type Capture = {
   onFallback():void;
   notify(message: string): void;
   reset?(): void;
+  choose?(x:number,y:number):void;
 };
 
 /** Safe to import on the server. Call in the browser to upgrade <three-d-anything>. */
@@ -44,6 +46,7 @@ export function defineThreeDAnything(): void {
     static observedAttributes = ['scene'];
     private canvas = this.ownerDocument.createElement('canvas');
     private toggle = this.ownerDocument.createElement('button');
+    private find = this.ownerDocument.createElement('button');
     private status = this.ownerDocument.createElement('span');
     private preview = this.ownerDocument.createElement('div');
     private lifetime?: AbortController;
@@ -80,8 +83,10 @@ export function defineThreeDAnything(): void {
         button:disabled { opacity:.5; cursor:default; }
         :focus-visible { outline:2px solid #ffc78e; outline-offset:-3px; }
         div { position:absolute; top:10px; right:10px; width:min(30%,160px); pointer-events:none; }
+        div[role=button] { pointer-events:auto; cursor:crosshair; }
         video { width:100%; display:block; transform:scaleX(-1); border-radius:6px; }
-        div::after { content:''; position:absolute; inset:36% 40%; border:1px solid #a1f2de; }
+        div::after { content:''; position:absolute; width:20%; height:28%; left:var(--x,50%); top:var(--y,50%); transform:translate(-50%,-50%); border:1px dashed #a1f2de; }
+        div[data-live=true]::after { border-style:solid; }
       `;
       const section = this.ownerDocument.createElement('section');
       const footer = this.ownerDocument.createElement('footer');
@@ -93,13 +98,54 @@ export function defineThreeDAnything(): void {
       this.toggle.type = reset.type = 'button';
       this.toggle.textContent = 'Start camera';
       reset.textContent = 'Recenter';
-      reset.title = 'Recenter and find the target again';
-      reset.onclick = () => this.reacquire();
+      reset.title = 'Recenter without changing the viewer';
+      reset.onclick = () => this.recenter();
+      this.find.hidden=true;
+      this.find.type='button';
+      this.find.textContent='Find again';
+      this.find.onclick=()=>this.reacquire();
+      this.preview.setAttribute('aria-label','Pick a face. Press 1 to 8 from left to right, or Enter for the center.');
+      this.preview.addEventListener('click',e=>{
+        if(!this.capture?.choose)return;
+        const r=this.preview.getBoundingClientRect();
+        if(!r.width||!r.height)return;
+        const x=1-(e.clientX-r.left)/r.width,y=(e.clientY-r.top)/r.height;
+        if(x>=0&&x<=1&&y>=0&&y<=1)this.selectTarget(x,y);
+      });
+      this.preview.addEventListener('keydown',e=>{
+        if(!this.capture?.choose||e.repeat||e.altKey||e.ctrlKey||e.metaKey)return;
+        if(e.key==='Enter'||e.key===' ')this.selectTarget(.5,.5);
+        else if(/^[1-8]$/.test(e.key)){
+          const box=this.tracker.candidates.sort((a,b)=>b.x-a.x)[Number(e.key)-1];
+          if(box)this.selectTarget(box.x,box.y);
+          else this.status.textContent='No recent face at this position.';
+        }else return;
+        e.preventDefault();
+      });
+      this.tracker.onTrackingChange(({status,trackingMode})=>{
+        const face=trackingMode==='face';
+        this.preview.tabIndex=face?0:-1;
+        this.preview.setAttribute('role',face?'button':'presentation');
+        this.preview.setAttribute('data-live',String(status==='tracking'));
+        if(status==='searching'||status==='idle'){
+          this.preview.style.removeProperty('--x');
+          this.preview.style.removeProperty('--y');
+        }
+        if(!this.session||trackingMode==='off')return;
+        const messages={
+          idle:help, searching:'Looking for a viewer', confirming:'Confirming viewer',
+          tracking:this.motion.ready?'Camera on · local motion':'Hold still to calibrate',
+          uncertain:'Holding position', recovering:'Recovering the viewer',
+          ambiguous:'Choose your face in the preview or press Find again.',
+          lost:face?'Viewer lost. Pick your face or press Find again.':'Target lost. Press Find again.'
+        };
+        this.status.textContent=messages[status];
+      });
       this.toggle.onclick = () => {
         if (this.session) this.stopCamera();
         else void this.startCamera().catch(() => { /* displayed in the status region */ });
       };
-      footer.append(this.toggle, reset, this.status);
+      footer.append(this.toggle, reset, this.find, this.status);
       section.append(this.canvas, this.preview, footer);
       root.append(style, section);
     }
@@ -222,7 +268,7 @@ export function defineThreeDAnything(): void {
       this.frame = requestAnimationFrame(time => {
         this.frame = undefined;
         const pose = this.session ? this.display.step(this.motion.read(time), time, 1.15) : this.pointer;
-        this.draw?.(this.model ? 5 : this.scene, pose, time);
+        this.draw?.(this.model ? 5 : this.scene, pose, time, 0, !!this.session);
         if (this.session) this.invalidate();
       });
     }
@@ -241,6 +287,7 @@ export function defineThreeDAnything(): void {
       const video = this.ownerDocument.createElement('video');
       video.setAttribute('aria-hidden', 'true');
       this.preview.replaceChildren(video);
+      this.find.hidden=false;
       this.preview.hidden = false;
       const capture: Capture = this.capture = {
         video, tracking:this.tracker,
@@ -257,9 +304,13 @@ export function defineThreeDAnything(): void {
       };
       this.starting = startBrowser((sample,time) => {
         if (session.signal.aborted) return;
+        if(sample && capture.faceLock){
+          this.preview.style.setProperty('--x',(1-sample.x)*100+'%');
+          this.preview.style.setProperty('--y',sample.y*100+'%');
+        }
         // Keep depth fixed, as changes to patch scale can also indicate head rotation.
         this.motion.push(sample && { ...sample, span: .115 }, time, performance.now());
-        if (this.motion.ready && this.status.textContent !== 'Camera on · local motion') {
+        if (sample && this.tracker.status==='tracking' && this.motion.ready && this.status.textContent !== 'Camera on · local motion') {
           this.status.textContent = 'Camera on · local motion';
         }
       }, fail, session.signal, undefined, capture).then(() => {
@@ -274,12 +325,22 @@ export function defineThreeDAnything(): void {
     stopCamera() {
       const previous = this.session;
       this.session = this.starting = this.capture = undefined;
+      this.find.hidden=true;
       this.preview.replaceChildren();
       this.preview.hidden = true;
       this.toggle.textContent = 'Start camera';
       if (this.draw) this.status.textContent = help;
       this.recenter();
       previous?.abort();
+    }
+
+    selectTarget(x:number,y:number){
+      if(!Number.isFinite(x)||!Number.isFinite(y)||x<0||x>1||y<0||y>1)
+        throw RangeError('Expected normalized video coordinates');
+      if(!this.capture?.choose||this.tracker.trackingMode!=='face')return false;
+      this.recenter();
+      this.capture.choose(x,y);
+      return true;
     }
 
     reacquire(){
@@ -291,6 +352,7 @@ export function defineThreeDAnything(): void {
       this.drag = undefined;
       this.pointer = home();
       this.motion.reset();
+      if(this.session&&this.tracker.status==='tracking')this.status.textContent='Hold still to calibrate';
       this.display = new DisplayMotion();
       this.invalidate();
     }

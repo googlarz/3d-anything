@@ -135,3 +135,23 @@ test('reassigning the same immutable mesh keeps its GPU buffer',()=>{
   for(let i=0;i<10;i++){draw.setModel(data);draw(5,eye)}
   assert.equal(calls.uploads.length,1);draw.dispose();assert.equal(calls.deletes.length,1);
 });
+
+test('idle camera rendering resumes on every visible change',()=>{
+  const {draw,canvas,calls}=setup();
+  let time=0;
+  const frame=(index=0,p=eye)=>draw(index,p,time+=16,0,true);
+  for(let i=0;i<120;i++)frame();
+  assert.equal(calls.draws.length,1);
+  frame(1);frame(1,{...eye,x:.09});
+  canvas.clientHeight++;frame(1);
+  assert.equal(calls.draws.length,4);
+  draw.setModel(new Float32Array(18));frame(5);frame(5);
+  draw.orient(.5,.2,1.1);frame(5);frame(5);
+  draw.setModel(new Float32Array(36));frame(5);
+  assert.equal(calls.draws.length,7);
+  canvas.dispatchEvent(new Event('webglcontextlost'));
+  canvas.dispatchEvent(new Event('webglcontextrestored'));
+  frame(5);assert.equal(calls.draws.length,8);
+  draw.setModel(null);frame(5);frame(1);frame(5);frame(1);
+  assert.equal(calls.draws.length,10);
+});

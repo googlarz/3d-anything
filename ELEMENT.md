@@ -31,6 +31,8 @@ Drag inside the scene or focus it and use the arrow keys. Press Home to recenter
 
 Select **Start camera** to request video access. Center your face in the preview guide, hold still for about two seconds, then move gently sideways. Choose **Recenter** after repositioning. The offline detector finds a face and tracks patches between detections. Without Worker support, a manual centre patch takes over and can latch onto the background. Depth stays fixed. The component requests no microphone, uploads no images and downloads no tracking model.
 
+Click a face in the mirrored preview to choose a player. With the preview focused, press 1–8 for recent detections from left to right or Enter for the center. A solid guide follows a live match. A dashed guide indicates a pending or interrupted match. **Recenter** keeps the player. **Find again** clears the choice without a new permission request.
+
 For an embedded page, the host must permit camera use, including the iframe's `allow="camera"` policy where applicable. Denying access leaves drag and keyboard controls available.
 
 ## Programmatic control
@@ -42,8 +44,9 @@ For an embedded page, the host must permit camera use, including the iframe's `a
 | `cameraActive` | True while a video stream is attached. Calibration may still be in progress. |
 | `stopCamera()` | Cancels tracking, releases the stream and returns to a centered manual view. Safe to repeat. |
 | `recenter()` | Resets the view and neutral calibration while keeping the target. |
-| `reacquire()` | Rebuilds the local tracker and recalibrates without reopening the camera. The Recenter button also performs this full reset. |
-| `tracking` | Read-only capture diagnostics and onTrackingChange subscription. See [Integrations](INTEGRATIONS.md). |
+| `reacquire()` | Rebuilds the local tracker and recalibrates without reopening the camera. The Find again button performs this full reset. |
+| `selectTarget(x, y)` | Select a normalized, unmirrored location. Returns false outside local face mode. |
+| `tracking` | Recent boxes in `tracking.candidates`, read-only capture diagnostics and onTrackingChange subscription. See [Integrations](INTEGRATIONS.md). |
 | `setModel(data)` | Overrides the built-in scene with interleaved triangles. Use `setModel(null)` to return to the selected scene. |
 
 Stopping a pending request rejects its promise with `AbortError` and can leave the browser permission prompt visible. A late stream is released immediately. Hiding the tab, leaving the page, losing the graphics context or removing the element stops capture. Returning to the page or reattaching the viewer never restarts capture automatically. For a CSS-only hide, call `stopCamera()` yourself.

@@ -167,5 +167,7 @@ export function enable(root:HTMLElement=document.body, shared?:Controller){
     throw error;
   }
   return {controller,refresh,start:controller.start,stop:controller.stop,recenter:controller.recenter,reacquire:controller.reacquire,
+    get candidates(){return disposed?[]:controller.candidates},
+    selectTarget:(x:number,y:number)=>!disposed&&controller.selectTarget(x,y),
     dispose(){disposed=true;observer.disconnect();off?.();restore();if(!shared)controller.dispose()}};
 }

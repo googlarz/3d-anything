@@ -19,6 +19,7 @@ function browser(t, getUserMedia) {
   class Node extends EventTarget {
     children = [];
     attributes = new Map();
+    style={setProperty(){},removeProperty(){}};
     clientWidth = 640;
     clientHeight = 360;
     constructor(tag) { super(); this.tag = tag; this.ownerDocument = document; }
@@ -32,7 +33,7 @@ function browser(t, getUserMedia) {
     attachShadow() { return this.shadowRoot = new Node('root'); }
     getContext() { return gl; }
     setPointerCapture() {}
-    getBoundingClientRect() { return { width: this.clientWidth, height: this.clientHeight }; }
+    getBoundingClientRect() { return { left:0, top:0, width: this.clientWidth, height: this.clientHeight }; }
     play() {}
     pause() {}
     requestVideoFrameCallback() { return 1; }
@@ -186,4 +187,55 @@ test('model override, context restoration, and clearing the override', t => {
   b.frame();
   assert.ok(b.counts.at(-1) > 3);
   viewer.disconnectedCallback();
+});
+
+test('embedded face controls keep the player on recenter and switch without reopening capture',async t=>{
+  let requests=0,stops=0,restarts=0;
+  const track=Object.assign(new EventTarget(),{stop(){stops++}});
+  const b=browser(t,()=>{requests++;return {getTracks:()=>[track]}});
+  const old=Object.getOwnPropertyDescriptor(globalThis,'Worker');
+  Object.defineProperty(globalThis,'Worker',{value:class{terminate(){restarts++}},configurable:true});
+  t.after(()=>old?Object.defineProperty(globalThis,'Worker',old):delete globalThis.Worker);
+  const viewer=b.viewer;
+  try{
+    await viewer.startCamera();
+    const section=viewer.shadowRoot.children[1];
+    const preview=section.children[1],footer=section.children[2];
+    const status=footer.children.find(e=>e.tag==='span');
+    const control=name=>footer.children.find(e=>e.textContent===name);
+    assert.equal(viewer.tracking.trackingMode,'face');
+    assert.throws(()=>viewer.selectTarget(NaN,.5),RangeError);
+    assert.ok(viewer.selectTarget(.3,.5));
+    viewer.tracking.frame(true,100);
+    assert.equal(preview.getAttribute('data-live'),'true');
+    control('Recenter').onclick();
+    assert.equal(restarts,0);
+    viewer.tracking.frame(false,310);assert.match(status.textContent,/recover/i);
+    assert.equal(preview.getAttribute('data-live'),'false');
+    viewer.tracking.frame(false,900);assert.match(status.textContent,/lost/i);
+    viewer.tracking.frame(false,950,null,'ambiguous');assert.match(status.textContent,/choose/i);
+    const picks=[];
+    viewer.selectTarget=(x,y)=>{picks.push([x,y]);return true};
+    preview.dispatchEvent(Object.assign(new Event('click'),{clientX:160,clientY:180}));
+    assert.deepEqual(picks,[[.75,.5]]);
+    viewer.tracking.recordScan([{x:.25,y:.6,size:.2},{x:.75,y:.3,size:.2}],performance.now());
+    preview.dispatchEvent(Object.assign(new Event('keydown'),{key:'1'}));
+    assert.deepEqual(picks[1],[.75,.3]);
+    control('Find again').onclick();
+    assert.equal(restarts,1);assert.equal(requests,1);
+    viewer.stopCamera();assert.equal(stops,1);
+    assert.deepEqual(viewer.tracking.candidates,[]);
+  }finally{viewer.disconnectedCallback()}
+});
+
+test('static camera poses avoid repeat draws but still respond to scene changes',async t=>{
+  const track=Object.assign(new EventTarget(),{stop(){}});
+  const b=browser(t,()=>({getTracks:()=>[track]}));
+  try{
+    await b.viewer.startCamera();
+    for(let i=0;i<60;i++)b.frame();
+    assert.equal(b.counts.length,1);
+    b.viewer.scene=2;b.frame();
+    assert.equal(b.counts.length,2);
+  }finally{b.viewer.disconnectedCallback()}
 });
