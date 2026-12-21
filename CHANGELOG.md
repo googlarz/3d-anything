@@ -1,3 +1,10 @@
+# 3D Anything 0.3.33
+
+- Keep a tied viewer from falling through to a third face. Discard ambiguous split predictions, reject sudden foreground scale jumps and reserve a slot for the selected track within its existing 1.2 second lifetime.
+- Respond to repeated slow frames even when mean frame time is low. Reuse unchanged WebGL viewport and projection state until resize, motion or context restoration. Avoid reuploading the same immutable mesh.
+- Cache timing percentiles between samples. Flag long interruptions even in a window with no new samples or high valid coverage.
+- Verified with synthetic geometry, timing traces and WebGL fixtures. Physical camera behavior remains unverified.
+
 # 3D Anything 0.3.32
 
 - Withhold both geometric IDs during a symmetric merge and preserve the original tracks for separation. Cap motion prediction at 0.75 face widths and discard stale geometry updates.

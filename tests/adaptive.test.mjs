@@ -97,3 +97,39 @@ test('a stale observation cannot rewind geometry',()=>{
   assert.deepEqual(v.update([face(.52)],50,1),[]);
   assert.equal(v.update([face(.4)],400,1)[0].id,first.id);
 });
+
+test('two tied neighbors never send the chosen ID to a third face',()=>{
+  for(const order of [[.45,.55,.65],[.65,.55,.45]]){
+    const v=new Viewers(),[a]=v.update([face(.5)],0,1);
+    v.selected=a.id;
+    assert.ok(v.update(order.map(face),100,1).every(t=>t.id!==a.id));
+  }
+});
+test('a split detector box cannot leave phantom tracks blocking a return',()=>{
+  const v=new Viewers(),[a]=v.update([face(.5)],0,1);
+  for(let t=50;t<=500;t+=50)v.update([face(.49),face(.51)],t,1);
+  assert.equal(v.update([face(.5)],550,1)[0].id,a.id);
+});
+test('a sudden foreground scale change cannot steal a geometric ID',()=>{
+  const v=new Viewers(),[a]=v.update([face(.5)],0,1);
+  assert.notEqual(v.update([{...face(.5),size:.55}],100,1)[0].id,a.id);
+  assert.equal(v.update([face(.5)],200,1)[0].id,a.id);
+});
+test('track capacity preserves a selected viewer during a short occlusion',()=>{
+  const v=new Viewers(),[a]=v.update([face(.1)],0,1);
+  v.selected=a.id;
+  for(const y of [.1,.9])v.update(Array.from({length:8},(_,i)=>({x:.3+.08*i,y,size:.07})),1000*y,1);
+  assert.ok(v.selectedLive);
+  assert.equal(v.update([face(.1)],950,1)[0].id,a.id);
+  v.update([],2200,1);assert.equal(v.selectedLive,false);
+});
+test('frequent slow frames trigger relief even when average looks smooth',()=>{
+  const r=new Resolution();
+  let time=0;r.sample(0);
+  for(let i=1;i<=70;i++)r.sample(time+=i%5===0?36:12);
+  assert.equal(r.sample(time+12),.875);
+});
+test('a stalled feed cannot report stable tracking or initial warmup',()=>{
+  for(const coverage of [100,null])assert.match(diagnose({p95:16,coverage,gap:850},0,0),/stall/i);
+  assert.match(diagnose({p95:16,coverage:null,gap:0},0,0),/Waiting/);
+});

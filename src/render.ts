@@ -72,6 +72,7 @@ export class Resolution {
   private last = NaN;
   private elapsed = 0;
   private frames = 0;
+  private slow = 0;
   private smooth = 0;
   private factor = 1;
 
@@ -79,19 +80,21 @@ export class Resolution {
     const dt = time - this.last;
     this.last = time;
     if (!(dt > 0 && dt < 150)) {
-      this.frames = this.elapsed = this.smooth = 0;
+      this.slow = this.frames = this.elapsed = this.smooth = 0;
     } else {
       this.elapsed += dt;
       this.frames++;
+      if(dt>=32)this.slow++;
       if (this.elapsed >= 1000) {
         const mean = this.elapsed / this.frames;
-        this.smooth = mean < 18 && processingMs<10 ? this.smooth + 1 : 0;
-        if (mean > 21 || (mean>18 && processingMs>12)) this.factor = Math.max(.75, this.factor - .125);
+        const uneven=this.slow>=4 && this.slow/this.frames>=.15;
+        this.smooth = !uneven && mean < 18 && processingMs<10 ? this.smooth + 1 : 0;
+        if (uneven || mean > 21 || (mean>18 && processingMs>12)) this.factor = Math.max(.75, this.factor - .125);
         if (this.smooth >= 4) {
           this.factor = Math.min(1, this.factor + .125);
           this.smooth = 0;
         }
-        this.frames = this.elapsed = 0;
+        this.slow = this.frames = this.elapsed = 0;
       }
     }
     return this.factor;
@@ -127,8 +130,11 @@ export function init(canvas: HTMLCanvasElement) {
     return mesh;
   }
 
+  let viewportWidth=0, viewportHeight=0;
+  let lastX=NaN,lastY=NaN,lastZ=NaN,lastWidth=0,lastHeight=0;
   function onLost(event: Event) {
     event.preventDefault();
+    viewportWidth=lastWidth=0;
     lost = true;
     active = undefined;
     meshes.clear(); // All handles are invalid. Rebuild only scenes used after recovery.
@@ -151,7 +157,10 @@ export function init(canvas: HTMLCanvasElement) {
     const w = Math.max(1, Math.floor(cw * scale)), h = Math.max(1, Math.floor(ch * scale));
     if (canvas.width !== w) canvas.width = w;
     if (canvas.height !== h) canvas.height = h;
-    gl.viewport(0,0,w,h);
+    if(w!==viewportWidth||h!==viewportHeight){
+      gl.viewport(0,0,w,h);
+      viewportWidth=w;viewportHeight=h;
+    }
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     const mesh = meshFor(index);
     if (!mesh) return;
@@ -164,9 +173,12 @@ export function init(canvas: HTMLCanvasElement) {
       active = mesh;
     }
     // Keep projection stable across resolution steps and integer rounding.
-    const width = Math.min(.52, .32*cw/ch);
-    gl.uniformMatrix4fv(pipeline.matrix, false, project(p,width,width*ch/cw,.01,20));
-    gl.uniform3f(pipeline.eye,p.x,p.y,p.z);
+    if(p.x!==lastX||p.y!==lastY||p.z!==lastZ||cw!==lastWidth||ch!==lastHeight){
+      const width = Math.min(.52, .32*cw/ch);
+      gl.uniformMatrix4fv(pipeline.matrix, false, project(p,width,width*ch/cw,.01,20));
+      gl.uniform3f(pipeline.eye,p.x,p.y,p.z);
+      lastX=p.x;lastY=p.y;lastZ=p.z;lastWidth=cw;lastHeight=ch;
+    }
     gl.uniform3f(pipeline.rotation,yaw,pitch,index===MODEL?zoom:0);
     gl.drawArrays(gl.TRIANGLES,0,mesh.count);
   }
@@ -174,6 +186,7 @@ export function init(canvas: HTMLCanvasElement) {
   // Keep the source for context restoration. The caller must not mutate it.
   function setModel(data: Float32Array | null) {
     if (disposed) return;
+    if (data===model)return;
     if (data && (!data.length || data.length % 18)) throw RangeError('Expected interleaved XYZ RGB triangles');
     const previous = meshes.get(MODEL);
     if (previous) {

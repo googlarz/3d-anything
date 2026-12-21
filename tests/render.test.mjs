@@ -4,7 +4,7 @@ import {init} from '../dist/render.js';
 
 const eye = {x:.08,y:-.04,z:.60};
 function setup() {
-  const calls = {uploads:[], draws:[], deletes:[], programs:0, releases:0};
+  const calls = {views:0, matrices:0, uploads:[], draws:[], deletes:[], programs:0, releases:0};
   let bound, position;
   const gl = new Proxy({
     createBuffer() { return {}; },
@@ -14,7 +14,8 @@ function setup() {
     bufferData(_, data) { calls.uploads.push({buffer:bound, data}); },
     vertexAttribPointer(i) { if (i===0) position=bound; },
     deleteBuffer(buffer) { calls.deletes.push(buffer); },
-    uniformMatrix4fv(_, __, matrix) { calls.matrix=matrix; },
+    viewport(){calls.views++},
+    uniformMatrix4fv(_, __, matrix) { calls.matrices++;calls.matrix=matrix; },
     drawArrays(_, __, count) { calls.draws.push({buffer:position, count}); },
   }, {get:(target,key)=>target[key] ?? (()=>true)});
   const canvas = Object.assign(new EventTarget(), {
@@ -109,4 +110,28 @@ test('sustained load changes pixel density with hysteresis and stable perspectiv
   assert.ok(canvas.width*canvas.height<=1_800_000);
   assert.ok(canvas.width*canvas.height>1_790_000);
   draw.dispose();
+});
+
+test('viewport changes only on size change or context restore',()=>{
+  const {draw,canvas,calls}=setup();
+  for(let i=0;i<120;i++)draw(0,eye,16*i);
+  assert.equal(calls.views,1);
+  canvas.clientWidth++;draw(0,eye,1920);assert.equal(calls.views,2);
+  canvas.dispatchEvent(new Event('webglcontextlost'));
+  canvas.dispatchEvent(new Event('webglcontextrestored'));
+  draw(0,eye,1936);assert.equal(calls.views,3);
+});
+test('reuse static projection until pose, dimensions or context changes',()=>{
+  const {draw,canvas,calls}=setup(),pose={...eye};
+  for(let i=0;i<120;i++)draw(i%2,pose,16*i);
+  assert.equal(calls.matrices,1);
+  pose.x+=.01;draw(0,pose);canvas.clientHeight++;draw(0,pose);
+  canvas.dispatchEvent(new Event('webglcontextlost'));
+  canvas.dispatchEvent(new Event('webglcontextrestored'));
+  draw(0,pose);assert.equal(calls.matrices,4);
+});
+test('reassigning the same immutable mesh keeps its GPU buffer',()=>{
+  const {draw,calls}=setup(),data=new Float32Array(18);
+  for(let i=0;i<10;i++){draw.setModel(data);draw(5,eye)}
+  assert.equal(calls.uploads.length,1);draw.dispose();assert.equal(calls.deletes.length,1);
 });

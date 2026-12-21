@@ -95,7 +95,8 @@ export class Continuity {
   }
 }
 
-export function diagnose(r:{p95:number;coverage:number|null},cpuMs:number,delay:number|null){
+export function diagnose(r:{p95:number;coverage:number|null;gap?:number},cpuMs:number,delay:number|null){
+  if((r.gap??0)>700 && (r.coverage===null||r.coverage>=80))return 'Tracking stalled · check video and framing';
   if(r.coverage===null)return 'Waiting for samples';
   if(r.coverage<80)return 'Tracking gaps · check lighting and framing';
   if(cpuMs>12)return 'Slow camera processing';

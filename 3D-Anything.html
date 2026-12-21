@@ -152,7 +152,7 @@ body:is(:fullscreen,.focus) #leave{display:flex}
   <button id="tour" aria-pressed="false">Play all scenes</button>
   <button id="clear" hidden>Remove model</button>
 </section>
-<footer><span id="hint" role="status">Move your pointer or drag to explore. Scroll to move closer.</span><span>v0.3.32</span></footer>
+<footer><span id="hint" role="status">Move your pointer or drag to explore. Scroll to move closer.</span><span>v0.3.33</span></footer>
 </main><script>(()=>{const modules={"./viewers.js":function(exports,require){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -174,15 +174,18 @@ class Viewers {
         const edges = live.flatMap(t => input.map((b, i) => {
             // A short jitter burst must not project the next search past the
             // stationary viewer. Bound extrapolation in face widths.
+            // Large instantaneous scale changes are more likely a foreground occluder.
+            if (Math.abs(Math.log(b.size / t.size)) > .67)
+                return { t, i, cost: Infinity };
             const speed = Math.hypot(t.vx, t.vy * aspect);
             const dt = Math.min(450, time - t.time, speed ? .75 * t.size / speed : Infinity);
             const d = Math.hypot(b.x - t.x - t.vx * dt, (b.y - t.y - t.vy * dt) * aspect) / t.size;
             return { t, i, cost: d + .5 * Math.abs(Math.log(b.size / t.size)) };
         })).filter(e => e.cost < .9).sort((a, b) => a.cost - b.cost);
-        const merged = new Set();
+        const merged = new Set(), blocked = new Set();
         const used = new Set(), assigned = new Map();
         for (const { t, i, cost } of edges) {
-            if (assigned.has(i) || used.has(t.id))
+            if (assigned.has(i) || used.has(t.id) || blocked.has(t.id))
                 continue;
             if (merged.has(i))
                 continue;
@@ -190,8 +193,15 @@ class Viewers {
                 merged.add(i);
                 continue;
             }
-            if (edges.some(e => e.t === t && e.i !== i && Math.abs(e.cost - cost) < .06))
+            // A tie prevents fallback to a weaker third candidate. Don't retain
+            // split boxes as independent predictions against the original track.
+            if (edges.some(e => e.t === t && e.i !== i && Math.abs(e.cost - cost) < .06)) {
+                blocked.add(t.id);
+                for (const e of edges)
+                    if (e.t === t && Math.abs(e.cost - cost) < .06)
+                        merged.add(e.i);
                 continue;
+            }
             assigned.set(i, t);
             used.add(t.id);
         }
@@ -199,7 +209,11 @@ class Viewers {
             const t = assigned.get(i), dt = t ? Math.max(80, time - t.time) : 1;
             return { ...b, time, id: t?.id ?? this.next++, vx: t ? (b.x - t.x) / dt : 0, vy: t ? (b.y - t.y) / dt : 0 };
         });
-        this.tracks = [...current.filter((_, i) => !merged.has(i)), ...live.filter(t => !used.has(t.id))].slice(0, 12);
+        const retained = live.filter(t => !used.has(t.id));
+        const selected = retained.findIndex(t => t.id === this.selected);
+        if (selected > 0)
+            retained.unshift(...retained.splice(selected, 1));
+        this.tracks = [...current.filter((_, i) => !merged.has(i)), ...retained].slice(0, 12);
         return current;
     }
 }
@@ -285,27 +299,31 @@ class Resolution {
     last = NaN;
     elapsed = 0;
     frames = 0;
+    slow = 0;
     smooth = 0;
     factor = 1;
     sample(time, processingMs = 0) {
         const dt = time - this.last;
         this.last = time;
         if (!(dt > 0 && dt < 150)) {
-            this.frames = this.elapsed = this.smooth = 0;
+            this.slow = this.frames = this.elapsed = this.smooth = 0;
         }
         else {
             this.elapsed += dt;
             this.frames++;
+            if (dt >= 32)
+                this.slow++;
             if (this.elapsed >= 1000) {
                 const mean = this.elapsed / this.frames;
-                this.smooth = mean < 18 && processingMs < 10 ? this.smooth + 1 : 0;
-                if (mean > 21 || (mean > 18 && processingMs > 12))
+                const uneven = this.slow >= 4 && this.slow / this.frames >= .15;
+                this.smooth = !uneven && mean < 18 && processingMs < 10 ? this.smooth + 1 : 0;
+                if (uneven || mean > 21 || (mean > 18 && processingMs > 12))
                     this.factor = Math.max(.75, this.factor - .125);
                 if (this.smooth >= 4) {
                     this.factor = Math.min(1, this.factor + .125);
                     this.smooth = 0;
                 }
-                this.frames = this.elapsed = 0;
+                this.slow = this.frames = this.elapsed = 0;
             }
         }
         return this.factor;
@@ -342,8 +360,11 @@ function init(canvas) {
         meshes.set(index, mesh);
         return mesh;
     }
+    let viewportWidth = 0, viewportHeight = 0;
+    let lastX = NaN, lastY = NaN, lastZ = NaN, lastWidth = 0, lastHeight = 0;
     function onLost(event) {
         event.preventDefault();
+        viewportWidth = lastWidth = 0;
         lost = true;
         active = undefined;
         meshes.clear(); // All handles are invalid. Rebuild only scenes used after recovery.
@@ -369,7 +390,11 @@ function init(canvas) {
             canvas.width = w;
         if (canvas.height !== h)
             canvas.height = h;
-        gl.viewport(0, 0, w, h);
+        if (w !== viewportWidth || h !== viewportHeight) {
+            gl.viewport(0, 0, w, h);
+            viewportWidth = w;
+            viewportHeight = h;
+        }
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
         const mesh = meshFor(index);
         if (!mesh)
@@ -383,15 +408,24 @@ function init(canvas) {
             active = mesh;
         }
         // Keep projection stable across resolution steps and integer rounding.
-        const width = Math.min(.52, .32 * cw / ch);
-        gl.uniformMatrix4fv(pipeline.matrix, false, (0, core_js_1.project)(p, width, width * ch / cw, .01, 20));
-        gl.uniform3f(pipeline.eye, p.x, p.y, p.z);
+        if (p.x !== lastX || p.y !== lastY || p.z !== lastZ || cw !== lastWidth || ch !== lastHeight) {
+            const width = Math.min(.52, .32 * cw / ch);
+            gl.uniformMatrix4fv(pipeline.matrix, false, (0, core_js_1.project)(p, width, width * ch / cw, .01, 20));
+            gl.uniform3f(pipeline.eye, p.x, p.y, p.z);
+            lastX = p.x;
+            lastY = p.y;
+            lastZ = p.z;
+            lastWidth = cw;
+            lastHeight = ch;
+        }
         gl.uniform3f(pipeline.rotation, yaw, pitch, index === MODEL ? zoom : 0);
         gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
     }
     // Keep the source for context restoration. The caller must not mutate it.
     function setModel(data) {
         if (disposed)
+            return;
+        if (data === model)
             return;
         if (data && (!data.length || data.length % 18))
             throw RangeError('Expected interleaved XYZ RGB triangles');
@@ -1449,25 +1483,31 @@ class TrackingController {
     cursor = 0;
     delays = [];
     delayCursor = 0;
+    delayP95;
+    frameP95;
     recordCaptureDelay(ms) {
         if (!Number.isFinite(ms) || ms < 0)
             return;
+        this.delayP95 = undefined;
         this.delays[this.delayCursor] = ms;
         this.delayCursor = (this.delayCursor + 1) % 120;
     }
     get captureToCallbackP95Ms() {
-        const sorted = this.delays.slice().sort((a, b) => a - b);
-        return sorted[Math.ceil(sorted.length * .95) - 1] ?? null;
+        if (!this.delays.length)
+            return null;
+        return this.delayP95 ??= this.delays.slice().sort((a, b) => a - b)[Math.ceil(this.delays.length * .95) - 1];
     }
     recordFrame(ms) {
         if (!Number.isFinite(ms) || ms < 0)
             return;
+        this.frameP95 = undefined;
         this.times[this.cursor] = ms;
         this.cursor = (this.cursor + 1) % 120;
     }
     get processingP95Ms() {
-        const sorted = this.times.slice().sort((a, b) => a - b);
-        return sorted[Math.ceil(sorted.length * .95) - 1] ?? null;
+        if (!this.times.length)
+            return null;
+        return this.frameP95 ??= this.times.slice().sort((a, b) => a - b)[Math.ceil(this.times.length * .95) - 1];
     }
     mode = 'off';
     phase = 'idle';
@@ -1501,6 +1541,7 @@ class TrackingController {
         }
     }
     begin(mode, reset, initial = 'searching') {
+        this.delayP95 = this.frameP95 = undefined;
         this.delays = [];
         this.delayCursor = 0;
         this.times = [];
@@ -4372,6 +4413,8 @@ class Continuity {
 }
 exports.Continuity = Continuity;
 function diagnose(r, cpuMs, delay) {
+    if ((r.gap ?? 0) > 700 && (r.coverage === null || r.coverage >= 80))
+        return 'Tracking stalled · check video and framing';
     if (r.coverage === null)
         return 'Waiting for samples';
     if (r.coverage < 80)

@@ -757,3 +757,20 @@ test('healthy follow alternates focused and full scans and crowds disable focus'
   assert.equal(r.jobs.length,1);
   assert.equal(r.regions.at(-1),undefined);
 });
+
+test('repeated timing queries reuse percentiles until the next sample',()=>{
+  const c=new TrackingController();
+  c.recordFrame(3);c.recordCaptureDelay(5);
+  let sorts=0;
+  for(const values of [c.times,c.delays]){
+    const slice=values.slice.bind(values);
+    values.slice=()=>{sorts++;return slice()};
+  }
+  for(let i=0;i<120;i++){
+    assert.equal(c.processingP95Ms,3);assert.equal(c.captureToCallbackP95Ms,5);
+  }
+  assert.ok(sorts<=2);
+  c.recordFrame(20);c.recordCaptureDelay(80);
+  assert.equal(c.processingP95Ms,20);assert.equal(c.captureToCallbackP95Ms,80);
+  c.begin('face');assert.equal(c.processingP95Ms,null);assert.equal(c.captureToCallbackP95Ms,null);
+});

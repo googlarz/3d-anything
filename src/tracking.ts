@@ -24,23 +24,27 @@ export class TrackingController {
   private cursor=0;
   private delays:number[]=[];
   private delayCursor=0;
+  private delayP95?:number;
+  private frameP95?:number;
   recordCaptureDelay(ms:number){
     if(!Number.isFinite(ms)||ms<0)return;
+    this.delayP95=undefined;
     this.delays[this.delayCursor]=ms;
     this.delayCursor=(this.delayCursor+1)%120;
   }
   get captureToCallbackP95Ms():number|null{
-    const sorted=this.delays.slice().sort((a,b)=>a-b);
-    return sorted[Math.ceil(sorted.length*.95)-1]??null;
+    if(!this.delays.length)return null;
+    return this.delayP95??=this.delays.slice().sort((a,b)=>a-b)[Math.ceil(this.delays.length*.95)-1];
   }
   recordFrame(ms:number){
     if(!Number.isFinite(ms)||ms<0)return;
+    this.frameP95=undefined;
     this.times[this.cursor]=ms;
     this.cursor=(this.cursor+1)%120;
   }
   get processingP95Ms():number|null{
-    const sorted=this.times.slice().sort((a,b)=>a-b);
-    return sorted[Math.ceil(sorted.length*.95)-1]??null;
+    if(!this.times.length)return null;
+    return this.frameP95??=this.times.slice().sort((a,b)=>a-b)[Math.ceil(this.times.length*.95)-1];
   }
   private mode:TrackingMode='off';
   private phase:TrackingStatus='idle';
@@ -72,6 +76,7 @@ export class TrackingController {
     }
   }
   begin(mode:TrackingMode,reset?:()=>void,initial:'searching'|'lost'='searching'){
+    this.delayP95=this.frameP95=undefined;
     this.delays=[];this.delayCursor=0;
     this.times=[];
     this.cursor=0;

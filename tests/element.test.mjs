@@ -10,10 +10,11 @@ function browser(t, getUserMedia) {
   const registry = new Map(), frames = new Map(), poses = [];
   let raf = 0, observing = 0;
   const counts = [];
+  let currentEye;
   const gl = new Proxy({
-    drawArrays: (_, __, n) => counts.push(n),
+    drawArrays: (_, __, n) => {counts.push(n);poses.push(currentEye)},
     getUniformLocation: (_,name)=>name,
-    uniform3f: (name, x, y, z) => {if(name==='eye')poses.push([x, y, z])},
+    uniform3f: (name, x, y, z) => {if(name==='eye')currentEye=[x,y,z]},
   }, { get: (target, key) => target[key] ?? (() => true) });
   class Node extends EventTarget {
     children = [];
