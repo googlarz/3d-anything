@@ -1,3 +1,4 @@
+import {standoff,gallery} from './neon.js';
 import {TrackingController} from './tracking.js';
 import {Motion,DisplayMotion,startBrowser,type Sample} from './index.js';
 import {init} from './render.js';
@@ -17,8 +18,7 @@ const showPreview=el('showPreview') as HTMLInputElement;
 const preview=el('preview'),guide=el('guide'),details=el('details'),error=el('error');
 const file=el('file') as HTMLInputElement;
 const offlineMessage='Move your pointer or drag to explore. Start camera for offline face tracking.';
-import {standoff} from './neon.js';
-const scenes=['Neon Standoff','The Portal','Afterglow','Facet','Moonrise','Orbit','My model'];
+const scenes=['Neon Standoff','Event Horizon','Dragon Eye','Turbo Sunset','Electric Abyss','Spirit Gates','My model'];
 const hold=el('hold'),responsive=el('responsive') as HTMLInputElement;
 let held=false,lastPose=home();
 function holdView(value:boolean){
@@ -534,6 +534,6 @@ function frame(time:number){
   requestAnimationFrame(frame);
 }
 try{
-  draw=init(canvas,standoff);
+  draw=init(canvas,standoff,gallery);
   frame(performance.now());
 }catch(e){showError(String(e));hint.textContent='Enable graphics acceleration to view the 3D scene.'}

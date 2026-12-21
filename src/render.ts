@@ -103,9 +103,9 @@ export class Resolution {
 
 type Mesh = {buffer: WebGLBuffer; count: number};
 
-export function init(canvas: HTMLCanvasElement, opening?:()=>Float32Array) {
+export function init(canvas: HTMLCanvasElement, opening?:()=>Float32Array, scenery=scene) {
   const OPENING = MODEL + 1;
-  let lastOpening=false;
+  let lastWideFrame=false;
   const context = canvas.getContext('webgl2', {antialias:true, alpha:false});
   if (!context) throw Error('WebGL 2 unavailable. Enable graphics acceleration to explore.');
   const gl = context;
@@ -121,7 +121,7 @@ export function init(canvas: HTMLCanvasElement, opening?:()=>Float32Array) {
     if (!Number.isInteger(index) || index < 0 || index > (opening ? OPENING : MODEL)) return;
     const cached = meshes.get(index);
     if (cached) return cached;
-    const data = index === OPENING ? opening?.() : index === MODEL ? model : scene(index);
+    const data = index === OPENING ? opening?.() : index === MODEL ? model : scenery(index);
     if (!data) return;
     const buffer = gl.createBuffer();
     if (!buffer) return; // A loss event can be queued between frames.
@@ -160,8 +160,8 @@ export function init(canvas: HTMLCanvasElement, opening?:()=>Float32Array) {
     const w = Math.max(1, Math.floor(cw * scale)), h = Math.max(1, Math.floor(ch * scale));
     // Camera capture can continue while the perspective is held or still.
     // Always sample resolution and size before deciding to reuse the frame.
-    const isOpening=index===OPENING;
-    const samePose=isOpening===lastOpening&&p.x===lastX&&p.y===lastY&&p.z===lastZ&&cw===lastWidth&&ch===lastHeight;
+    const wideFrame=index===OPENING || (scenery!==scene && index<MODEL);
+    const samePose=wideFrame===lastWideFrame&&p.x===lastX&&p.y===lastY&&p.z===lastZ&&cw===lastWidth&&ch===lastHeight;
     if(skipUnchanged && active && painted===index && samePose &&
        w===viewportWidth && h===viewportHeight && canvas.width===w && canvas.height===h &&
        (index!==MODEL || (yaw===lastYaw && pitch===lastPitch && zoom===lastZoom)))return;
@@ -184,8 +184,8 @@ export function init(canvas: HTMLCanvasElement, opening?:()=>Float32Array) {
     }
     // Keep projection stable across resolution steps and integer rounding.
     if(!samePose){
-      lastOpening=isOpening;
-      const width = isOpening ? Math.min(.81,Math.max(.52,.26*cw/ch),.32*cw/ch) : Math.min(.52, .32*cw/ch);
+      lastWideFrame=wideFrame;
+      const width = wideFrame ? Math.min(.81,Math.max(.52,.26*cw/ch),.32*cw/ch) : Math.min(.52, .32*cw/ch);
       gl.uniformMatrix4fv(pipeline.matrix, false, project(p,width,width*ch/cw,.01,20));
       gl.uniform3f(pipeline.eye,p.x,p.y,p.z);
       lastX=p.x;lastY=p.y;lastZ=p.z;lastWidth=cw;lastHeight=ch;

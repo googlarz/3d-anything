@@ -1,3 +1,9 @@
+# 3D Anything 0.3.41
+
+- Redesign Neon Standoff with swept helmet blades, illuminated optics and layered armor. Add Event Horizon, Dragon Eye, Turbo Sunset, Electric Abyss and Spirit Gates in the web demo.
+- Refresh the scene picker, preserve SDK scene numbering and enforce an 8 MiB total static gallery mesh budget.
+- Physical camera behavior remains unverified.
+
 # 3D Anything 0.3.40
 
 - Open the web demo on Neon Standoff, a procedural cyberpunk scene with a masked figure aiming a fictional pistol at the viewer. Keep all five previous scenes and local GLB imports. Use keys 1–6 for built-in scenes and 7 for an imported model.

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {init} from '../dist/render.js';
 
 const eye = {x:.08,y:-.04,z:.60};
-import {standoff} from '../dist/neon.js';
+import {standoff,gallery} from '../dist/neon.js';
 function setup(opening) {
   const calls = {views:0, matrices:0, uploads:[], draws:[], deletes:[], programs:0, releases:0};
   let bound, position;
@@ -173,4 +173,18 @@ test('Neon Standoff has depth and reuses its mesh across projection changes',()=
   draw(6,eye);
   assert.deepEqual(calls.matrix,projection);
   assert.equal(calls.uploads.length,2);
+});
+
+test('gallery meshes stay finite, deterministic and within the static buffer budget',()=>{
+  let bytes=0;
+  for(let i=0;i<6;i++){
+    const a=gallery(i);
+    assert.deepEqual(a,gallery(i));
+    assert.equal(a.length%18,0);
+    assert.ok(a.every((v,j)=>Number.isFinite(v)&&(j%6<3||v>=0&&v<=1)));
+    assert.ok(a.some((v,j)=>j%6===2&&v>.075));
+    assert.ok(a.some((v,j)=>j%6===2&&v<-.5));
+    bytes+=a.byteLength;
+  }
+  assert.ok(bytes<8*1024*1024);
 });

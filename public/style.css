@@ -82,3 +82,15 @@ body:is(:fullscreen,.focus) #leave{display:flex}
 
 #targets span{position:absolute;transform:translate(-50%,-50%);background:#101622dd;color:white;border:1px solid white;border-radius:50%;font:600 12px/20px system-ui;width:22px;text-align:center;box-shadow:0 1px 5px #0009}
 #hold[aria-pressed=true]{color:var(--aqua);border-color:currentColor}
+
+/* Keep the central sightline clear and frame the gallery like a film strip. */
+body:has(nav button:not(#custom)[aria-pressed=true]) #stage::before{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse at center,transparent 52%,#04041466 100%)}
+.title{text-shadow:0 2px 12px #030414}
+.title small{display:inline-flex;align-items:center;gap:10px;color:white}
+.title small::before{content:"";width:32px;height:3px;background:linear-gradient(90deg,#ff498e,var(--aqua))}
+@media(min-width:1051px){
+  nav button:not(#custom){position:relative;overflow:hidden;padding:0;width:clamp(124px,14vw,212px);height:64px;isolation:isolate;color:white;font-weight:650;text-shadow:0 1px 5px #000}
+  nav button:not(#custom) img{position:absolute;inset:0;width:100%;height:100%;z-index:-1;opacity:.5}
+  nav button:not(#custom):is(:hover,[aria-pressed=true]) img{opacity:.74}
+  nav button:not(#custom)[aria-pressed=true]{border:2px solid var(--aqua)}
+}
