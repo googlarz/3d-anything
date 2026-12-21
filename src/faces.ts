@@ -101,20 +101,26 @@ export class Faces {
   private column = new Uint16Array(LIMIT);
   private fraction = new Float32Array(LIMIT);
 
-  private integral(gray: Uint8Array, width: number, height: number, w: number, h: number) {
+  private integral(gray: Uint8Array, width: number, height: number, w: number, h: number, left:number, top:number, right:number, bottom:number) {
     const { sums, squares, column, fraction } = this;
     const sx = width / w, sy = height / h;
-    for (let x = 0; x < w; x++) {
+    for (let x = left; x < right; x++) {
       const px = (x + .5) * sx - .5;
       column[x] = Math.min(px, width - 2);
       fraction[x] = px - column[x];
     }
-    for (let y = 0; y < h; y++) {
+    // Build only the union of candidate windows. Reset both boundaries
+    // because previous pyramid levels share these buffers.
+    const base=top*STRIDE;
+    sums.fill(0,base+left,base+right+1);
+    squares.fill(0,base+left,base+right+1);
+    for (let y = top; y < bottom; y++) {
       const py = (y + .5) * sy - .5;
       const iy = Math.min(py | 0, height - 2);
       const fy = py - iy;
-      let sum = 0, square = 0, p = (y + 1) * STRIDE;
-      for (let x = 0; x < w; x++) {
+      let sum = 0, square = 0, p = (y + 1) * STRIDE + left;
+      sums[p]=squares[p]=0;
+      for (let x = left; x < right; x++) {
         const i = iy * width + column[x], j = i + width, fx = fraction[x];
         const u = gray[i] + fx * (gray[i+1] - gray[i]);
         const v = gray[j] + fx * (gray[j+1] - gray[j]);
@@ -142,7 +148,6 @@ export class Faces {
       const w = Math.round(width / scale), h = Math.round(height / scale);
       if (w < WINDOW || h < WINDOW) break;
       if(region && (WINDOW/w<region.size*.55 || WINDOW/w>region.size*1.7))continue;
-      this.integral(gray, width, height, w, h);
       const step = scale < 3.5 * start ? 2 : 1;
       // Keep the full-frame grid alignment across region boundaries.
       const r=region?region.size*.85:1;
@@ -150,6 +155,8 @@ export class Faces {
       const x0=region?startAt((region.x-r)*w):0,y0=region?startAt(region.y*h-r*w):0;
       const x1=region?Math.min(w-WINDOW,(region.x+r)*w-10):w-WINDOW;
       const y1=region?Math.min(h-WINDOW,region.y*h+r*w-10):h-WINDOW;
+      if(x0>x1 || y0>y1)continue;
+      this.integral(gray,width,height,w,h,x0,y0,Math.floor(x1)+WINDOW,Math.floor(y1)+WINDOW);
       for (let y = y0; y <= y1; y += step) {
         for (let x = x0; x <= x1; x += step) {
           const p = y * STRIDE + x, q = p + STRIDE + 1;

@@ -370,3 +370,27 @@ test('pixel-aligned tracking remains exact under integer shifts and brightness c
     check(p.read(g),dx,dy,1,.001);
   }
 });
+
+test('moving relocation confirms when the viewer keeps moving through the second frame',()=>{
+  let hits=0;
+  for(const sign of [-1,1])for(const distance of [12,16,20,28])for(const step of [6,7,8]){
+    const p=new Patch();
+    p.read(portrait());
+    p.read(new Uint8Array(14400));
+    assert.equal(p.read(portrait(sign*distance,0)),null);
+    const dx=sign*(distance+step),m=p.read(portrait(dx,0));
+    if(m&&Math.abs(m.x*160-80-dx)<.5)hits++;
+  }
+  assert.equal(hits,24);
+});
+
+test('reversed, sideways and crowd motion cannot use the extended confirmation gate',()=>{
+  for(const [x,y,crowd] of [[22,0,false],[28,7,false],[35,0,true],[38,0,false]]){
+    const p=new Patch();
+    p.read(portrait());
+    p.read(new Uint8Array(14400));
+    assert.equal(p.read(portrait(28,0)),null);
+    assert.equal(p.read(portrait(x,y),false,crowd),null);
+    check(p.read(portrait()),0,0);
+  }
+});

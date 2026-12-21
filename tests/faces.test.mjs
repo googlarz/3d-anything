@@ -53,3 +53,16 @@ test('flat, undersized, non-face and malformed inputs', () => {
     assert.throws(() => detector.detect(new Uint8Array(4), w, h), RangeError);
   }
 });
+
+test('focused integrals match a clean detector across alternating regions and scales',()=>{
+  const detector=new Faces(),frame=new Uint8Array(256*144);
+  for(const [x,y,size] of [[128,72,60],[37,33,40],[213,110,40],[85,65,75],[188,42,45]]){
+    portrait(frame.fill(65),x,y,size);
+    const region={x:x/256,y:y/144,size:size/256};
+    detector.detect(frame,256,144);
+    const result=detector.detect(frame,256,144,region);
+    assert.ok(result.length);
+    assert.deepEqual(result,new Faces().detect(frame,256,144,region));
+    assert.deepEqual(detector.detect(frame,256,144),new Faces().detect(frame,256,144));
+  }
+});

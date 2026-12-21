@@ -336,6 +336,19 @@ export class Patch {
     }
   }
 
+  private confirms(prev:Match,match:Match,nearbyOnly:boolean){
+    const first=this.pending;
+    if(!first || Math.abs(match.scale-first.scale)>.075)return false;
+    const dx=match.x-first.x,dy=match.y-first.y,step=Math.hypot(dx,dy);
+    if(step<=5)return true;
+    // Allow normal follow speed during relocation only for two strong,
+    // aligned matches. Crowds and reversals retain the tighter gate.
+    if(nearbyOnly || step>8 || first.score<.94 || match.score<.94 ||
+       first.angle!==undefined || match.angle!==undefined)return false;
+    const x=first.x-prev.x,y=first.y-prev.y;
+    return x*dx+y*dy>=.9*step*Math.hypot(x,y) && Math.hypot(x,y)>8;
+  }
+
   read(gray: Uint8Array, earlySearch=false, nearbyOnly=false): Sample | null {
     if (gray.length !== width * height) return null;
     if (!this.initialized) {
@@ -386,7 +399,7 @@ export class Patch {
       if (match.angle === undefined && match.score < threshold && this.pending) {
         const pending = this.pending;
         match = pending.angle === undefined
-          ? this.refine(gray, this.search(gray, pending, 5, 1, pending.scale))
+          ? this.refine(gray, this.search(gray, pending, !nearbyOnly && pending.score>=.94 ? 8 : 5, 1, pending.scale))
           : this.anchors(gray, pending, true) ?? match;
       }
       // A returning viewer may have tilted while occluded. Stay inside
@@ -423,8 +436,8 @@ export class Patch {
       this.lost++;
       return null;
     }
-    if ((large || (this.lost >= (nearbyOnly ? 1 : 2) && match.angle !== undefined)) && (!this.pending || Math.hypot(match.x-this.pending.x, match.y-this.pending.y) > 5 ||
-        Math.abs(match.scale-this.pending.scale) > 0.075)) {
+    if ((large || (this.lost >= (nearbyOnly ? 1 : 2) && match.angle !== undefined)) &&
+        !this.confirms(prev,match,nearbyOnly)) {
       this.pending = match;
       this.lost++;
       return null;

@@ -225,3 +225,19 @@ test('return after loss eases the first correction from delivery time',()=>{
     assert.ok(m.read(1590+delay).x*direction>.020);
   }
 });
+
+test('slow jitter still confirms consecutive jumps without accepting a skipped frame',()=>{
+  for(const [short,long] of [[225,275],[275,365],[290,375]]){
+    const m=new Motion(1,true);
+    for(let i=0;i<9;i++)m.push(face,i*short);
+    const jump={...face,x:.26};
+    m.push(jump,9*short);
+    assert.equal(m.read(9*short).x,0);
+    m.push(jump,9*short+long);
+    assert.ok(m.read(9*short+long).x>0,'unconfirmed '+short+'/'+long);
+    const other={...face,x:.8};
+    m.push(other,10*short+long);
+    m.push(other,10*short+long+400);
+    assert.ok(m.read(10*short+long+400).x>0);
+  }
+});

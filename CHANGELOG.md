@@ -1,3 +1,10 @@
+# 3D Anything 0.3.31
+
+- Confirm a moving return across two high-confidence frames when the viewer continues in the same direction. Keep the tighter limit for crowds, reversals and sideways changes.
+- Allow consecutive slow frames with irregular timing to confirm a pose jump within the existing 375 ms ceiling.
+- Compute integral images only over the active search windows. Regression tests alternate regions, scales and full scans.
+- Tested with synthetic input. Real camera behavior remains unverified.
+
 # 3D Anything 0.3.30
 
 - Focus detector work around a stable viewer, with periodic full scans, edge change checks and full fallback on uncertainty.

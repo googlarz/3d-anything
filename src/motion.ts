@@ -166,7 +166,8 @@ export class Motion {
       if(jump>Math.min(.070,.024+.0011*gap)||Math.abs(span/last.span-1)>.14){
         const c=this.candidate;
         // Accommodate low-rate input without accepting an unbounded stale jump.
-        const windowMs=clamp(priorInterval*1.25,200,maxCaptureInterval);
+        const jitterMargin=priorInterval>250?1.375:1.25;
+        const windowMs=clamp(priorInterval*jitterMargin,200,maxCaptureInterval);
         if(!c||nowMs-c.at>windowMs||Math.hypot(c.x-x,c.y-y)>.042||Math.abs(c.span/span-1)>.12){
           this.candidate={x,y,span,at:nowMs};
           return;
