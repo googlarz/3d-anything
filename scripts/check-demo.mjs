@@ -12,7 +12,7 @@ try{
     const check=ok=>{if(!ok)throw Error('check failed')};
     check(el('error').hidden);
     check(document.querySelector('canvas').getContext('webgl2'));
-    for(let i=1;i<=5;i++){
+    for(let i=1;i<=6;i++){
       window.dispatchEvent(new KeyboardEvent('keydown',{key:String(i)}));
       check(el('number').textContent.startsWith('0'+i));
     }

@@ -24,10 +24,10 @@ const worker=link(['faces','cascade','denoise'],`
   };`);
 writeFileSync('dist/worker-data.js','export const detectorCode='+JSON.stringify(worker)+';\n');
 const shared=['viewers','render','scenes','index','core','ownership','motion','tracking','browser','sdk','local','glb','element','fusion','worker-data','denoise'];
-const js=link([...shared,'app','monitor'],'load("./app.js")');
+const js=link([...shared,'app','monitor','neon'],'load("./app.js")');
 writeFileSync('dist/3d-anything.min.js',link(shared,'load("./element.js").defineThreeDAnything()'));
 writeFileSync('3D-Anything.html',read('public/index.html')
-  .replace(/src="\/(thumb[0-4]\.jpg)"/g,(_,name)=>'src="data:image/jpeg;base64,'+readFileSync('public/'+name).toString('base64')+'"')
+  .replace(/src="\/(thumb[0-5]\.jpg)"/g,(_,name)=>'src="data:image/jpeg;base64,'+readFileSync('public/'+name).toString('base64')+'"')
   .replace('<link rel="stylesheet" href="/style.css">',()=>'<style>'+read('public/style.css')+'</style>')
   .replace('<script type="module" src="/dist/app.js"></script>',()=>'<script>'+js.replaceAll('</script','<\\/script')+'</script>'));
 

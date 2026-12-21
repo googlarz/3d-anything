@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {init} from '../dist/render.js';
 
 const eye = {x:.08,y:-.04,z:.60};
-function setup() {
+import {standoff} from '../dist/neon.js';
+function setup(opening) {
   const calls = {views:0, matrices:0, uploads:[], draws:[], deletes:[], programs:0, releases:0};
   let bound, position;
   const gl = new Proxy({
@@ -21,7 +22,7 @@ function setup() {
   const canvas = Object.assign(new EventTarget(), {
     getContext:()=>gl, clientWidth:961, clientHeight:543,
   });
-  return {draw:init(canvas), canvas, calls};
+  return {draw:init(canvas,opening), canvas, calls};
 }
 
 test('scene switches reuse uploaded buffers and dispose frees each exactly once',()=>{
@@ -154,4 +155,22 @@ test('idle camera rendering resumes on every visible change',()=>{
   frame(5);assert.equal(calls.draws.length,8);
   draw.setModel(null);frame(5);frame(1);frame(5);frame(1);
   assert.equal(calls.draws.length,10);
+});
+
+test('Neon Standoff has depth and reuses its mesh across projection changes',()=>{
+  const {draw,canvas,calls}=setup(standoff);
+  canvas.clientWidth=1500;
+  draw(6,eye);
+  const data=calls.uploads[0].data;
+  assert.equal(data.length%18,0);
+  assert.ok(data.every((v,i)=>Number.isFinite(v)&&(i%6<3||v>=0&&v<=1)));
+  assert.ok(data.some((v,i)=>i%6===2&&v>.15));
+  assert.ok(data.some((v,i)=>i%6===2&&v< -1));
+  assert.deepEqual(data,standoff());
+  const projection=calls.matrix;
+  draw(0,eye);
+  assert.notDeepEqual(calls.matrix,projection);
+  draw(6,eye);
+  assert.deepEqual(calls.matrix,projection);
+  assert.equal(calls.uploads.length,2);
 });

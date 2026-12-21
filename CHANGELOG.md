@@ -1,3 +1,8 @@
+# 3D Anything 0.3.40
+
+- Open the web demo on Neon Standoff, a procedural cyberpunk scene with a masked figure aiming a fictional pistol at the viewer. Keep all five previous scenes and local GLB imports. Use keys 1–6 for built-in scenes and 7 for an imported model.
+- Physical camera behavior remains unverified.
+
 # 3D Anything 0.3.39
 
 - Pick a viewer by click or keyboard in the Web Component and React viewer. Follow live, interrupted and lost states in the preview and status region. Recenter preserves the player and Find again restarts the search.
