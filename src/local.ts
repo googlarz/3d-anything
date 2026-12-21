@@ -165,7 +165,19 @@ export class Patch {
     if (s < minScale - 1e-9 || s > maxScale + 1e-9 || x < 16*s || y < 12*s ||
         x + 16*s >= width - 1 || y + 12*s >= height - 1) return invalid;
     let sum = 0, sq = 0, dot = 0, k = 0;
-    for (let j = -12; j <= 12; j += 2) {
+    // With no subpixel offset or zoom, bilinear sampling reduces to
+    // one pixel. Preserve the reference order and normalization below.
+    if(s===1 && Number.isInteger(x) && Number.isInteger(y)){
+      for(let j=-12;j<=12;j+=2){
+        const center=(y+j)*width+x;
+        for(let i=-16;i<=16;i+=2){
+          const v=gray[center+i];
+          sum+=v;
+          sq+=v*v;
+          dot+=v*this.reference[k++];
+        }
+      }
+    }else for (let j = -12; j <= 12; j += 2) {
       const py = y + j*s, row = Math.floor(py), fy = py - row;
       for (let i = -16; i <= 16; i += 2) {
         const px = x + i*s, col = Math.floor(px), fx = px - col;

@@ -614,3 +614,20 @@ test('overlapping detector boxes cannot evict a continuously matched viewer',()=
     assert.ok(lock.requiresSelection);
   }
 });
+
+test('Auto keeps a manual choice while a bystander remains alone beyond three seconds',()=>{
+  const lock=new FaceLock(),g=frame(),other=frame(125),visitor={...box,x:125/160};
+  lock.choose(.5,.5,0);
+  for(let t=100;t<=5000;t+=100){
+    lock.observe([visitor],t,other);
+    assert.equal(lock.read(other,t+10),null,'unrequested handoff at '+t);
+  }
+  lock.observe([box,visitor],5100,g);
+  assert.equal(lock.read(g,5110),null);
+  lock.observe([visitor,box],5200,g);
+  assert.ok(lock.read(g,5210));
+  lock.choose(visitor.x,.5,5300);
+  lock.observe([visitor],5400,other);
+  lock.observe([visitor],5500,other);
+  assert.ok(lock.read(other,5510).x>.75);
+});

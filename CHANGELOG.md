@@ -1,3 +1,9 @@
+# 3D Anything 0.3.28
+
+- Keep manual target selection in Auto and Face lock while waiting for the viewer. An unrelated face outside the chosen region no longer takes over after three seconds. Press R to reset.
+- Skip interpolation for pixel-aligned template matching at unit scale. Subpixel and zoomed tracking retain bilinear sampling.
+- Tested on synthetic images. Physical camera verification is pending.
+
 # 3D Anything 0.3.27
 
 - Resume the search immediately when texture returns after one blank frame. Displaced matches still need confirmation.

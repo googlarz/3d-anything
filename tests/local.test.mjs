@@ -361,3 +361,12 @@ test('brief crowd occlusion rejects a passing face before reacquiring the moving
     assert.ok(recovered,'missed return at '+[t,dx,dy]);
   }
 });
+
+test('pixel-aligned tracking remains exact under integer shifts and brightness changes',()=>{
+  const p=new Patch();
+  for(let i=0;i<80;i++){
+    const dx=Math.round(12*Math.sin(i/5)),dy=Math.round(6*Math.sin(i/4));
+    const g=portrait(dx,dy,1,1,i%10);
+    check(p.read(g),dx,dy,1,.001);
+  }
+});

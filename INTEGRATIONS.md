@@ -1,6 +1,6 @@
 # 3D Anything integrations
 
-Use Node 22 or newer. From a checkout run `npm ci`, `npm run build:packages` and `npm pack ./dist/packages/dom`. Install the resulting local archive in your project with `npm install ./3d-anything-dom-0.3.27.tgz`. Repeat for react, r3f or depth. The scoped names below are local packages. No npm registry publication is required. Alternatively, run `npm pack` at the root and install that archive for all four entry points. Replace `@3d-anything/dom` with `3d-anything/dom`, and similarly for the others.
+Use Node 22 or newer. From a checkout run `npm ci`, `npm run build:packages` and `npm pack ./dist/packages/dom`. Install the resulting local archive in your project with `npm install ./3d-anything-dom-0.3.28.tgz`. Repeat for react, r3f or depth. The scoped names below are local packages. No npm registry publication is required. Alternatively, run `npm pack` at the root and install that archive for all four entry points. Replace `@3d-anything/dom` with `3d-anything/dom`, and similarly for the others.
 
 Run in a browser on HTTPS or localhost. Allow blob workers. Call start from a click and handle camera denial. Pointer movement works without permission. The examples use one viewer and unscaled, screen-aligned coordinates. Release each view on unmount.
 
@@ -146,7 +146,7 @@ The SDK and DOM controller expose `captureToCallbackP95Ms` over the last 120 val
 
 External trackers may call `view.push(sample, captureMs, arrivalMs)` with both times in the same monotonic clock as `view.update(nowMs)`. Omit arrival time when capture timing is unknown. Sustained delivery delay extends the prediction fade by up to 80 ms. The displacement limit remains 28.5 mm per lateral axis. Camera adapters supply timing automatically when available.
 
-In standalone Player lock, a click constrains the region until a successful live match, another click or a reset. When a video aspect change invalidates a locked target or pending selection, the SDK immediately reports `lost` with null confidence and lastSeenMs. Scanning pauses until you call `selectTarget(x, y)` or `reacquire()` (click the preview or press R in the demo). Rotation during the initial search keeps scanning. This is a geometric constraint, not identity recognition.
+In Auto, Face lock and Player lock, a manual selection stays active on the current video geometry until a successful live match, another selection or a reset. Press R to resume automatic search in the demo. In Player lock, when a video aspect change invalidates a locked target or pending selection, the SDK immediately reports `lost` with null confidence and lastSeenMs. Scanning pauses until you call `selectTarget(x, y)` or `reacquire()` (click the preview or press R in the demo). Rotation during the initial search keeps scanning. This is a geometric constraint, not identity recognition.
 
 ### Selecting a player from Three.js
 

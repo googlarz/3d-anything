@@ -152,7 +152,7 @@ body:is(:fullscreen,.focus) #leave{display:flex}
   <button id="tour" aria-pressed="false">Play all scenes</button>
   <button id="clear" hidden>Remove model</button>
 </section>
-<footer><span id="hint" role="status">Move your pointer or drag to explore. Scroll to move closer.</span><span>v0.3.27</span></footer>
+<footer><span id="hint" role="status">Move your pointer or drag to explore. Scroll to move closer.</span><span>v0.3.28</span></footer>
 </main><script>(()=>{const modules={"./render.js":function(exports,require){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -2188,19 +2188,33 @@ class Patch {
             x + 16 * s >= width - 1 || y + 12 * s >= height - 1)
             return invalid;
         let sum = 0, sq = 0, dot = 0, k = 0;
-        for (let j = -12; j <= 12; j += 2) {
-            const py = y + j * s, row = Math.floor(py), fy = py - row;
-            for (let i = -16; i <= 16; i += 2) {
-                const px = x + i * s, col = Math.floor(px), fx = px - col;
-                const a = row * width + col, b = a + width;
-                const top = gray[a] + fx * (gray[a + 1] - gray[a]);
-                const bottom = gray[b] + fx * (gray[b + 1] - gray[b]);
-                const v = top + fy * (bottom - top);
-                sum += v;
-                sq += v * v;
-                dot += v * this.reference[k++];
+        // With no subpixel offset or zoom, bilinear sampling reduces to
+        // one pixel. Preserve the reference order and normalization below.
+        if (s === 1 && Number.isInteger(x) && Number.isInteger(y)) {
+            for (let j = -12; j <= 12; j += 2) {
+                const center = (y + j) * width + x;
+                for (let i = -16; i <= 16; i += 2) {
+                    const v = gray[center + i];
+                    sum += v;
+                    sq += v * v;
+                    dot += v * this.reference[k++];
+                }
             }
         }
+        else
+            for (let j = -12; j <= 12; j += 2) {
+                const py = y + j * s, row = Math.floor(py), fy = py - row;
+                for (let i = -16; i <= 16; i += 2) {
+                    const px = x + i * s, col = Math.floor(px), fx = px - col;
+                    const a = row * width + col, b = a + width;
+                    const top = gray[a] + fx * (gray[a + 1] - gray[a]);
+                    const bottom = gray[b] + fx * (gray[b + 1] - gray[b]);
+                    const v = top + fy * (bottom - top);
+                    sum += v;
+                    sq += v * v;
+                    dot += v * this.reference[k++];
+                }
+            }
         const power = sq - sum * sum / points;
         return power < 9 * points ? invalid : dot / Math.sqrt(power);
     }
@@ -3111,8 +3125,6 @@ class FaceLock {
             this.ambiguous = true;
             return;
         }
-        if (this.policy === 'sticky' && this.choice && time - this.choice.at > 3000)
-            this.choice = undefined;
         const prev = this.box;
         let best, cost = Infinity, runnerUp = Infinity;
         for (const box of boxes) {

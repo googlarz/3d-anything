@@ -126,7 +126,6 @@ export class FaceLock {
       this.ambiguous=true;
       return;
     }
-    if(this.policy==='sticky' && this.choice && time-this.choice.at>3000)this.choice=undefined;
     const prev=this.box;
     let best:Box|undefined, cost=Infinity,runnerUp=Infinity;
     for(const box of boxes){
