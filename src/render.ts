@@ -4,7 +4,7 @@ import {scene} from './scenes.js';
 const MODEL = 5;
 const MAX_PIXELS = 1_800_000;
 
-function createPipeline(gl: WebGL2RenderingContext) {
+function createPipeline(gl: WebGL2RenderingContext, lighting:string) {
   const program = gl.createProgram();
   if (!program) throw Error('Cannot create WebGL program');
   function attach(type: number, source: string) {
@@ -31,6 +31,7 @@ function createPipeline(gl: WebGL2RenderingContext) {
       uniform vec3 rotation;
       uniform float dive;
       out vec3 tint;
+      ${lighting?'out vec3 localPos; out vec3 worldPos;':''}
       void main(){
         tint=color;
         vec3 p=position;
@@ -47,13 +48,15 @@ function createPipeline(gl: WebGL2RenderingContext) {
           p.y+=sin(phase*3.141593)*(.048-.142*wing);
           p.z+=dive;
         }
+        ${lighting?'localPos=position; worldPos=p;':''}
         gl_Position=projection*vec4(p-eye,1.);
       }`);
     attach(gl.FRAGMENT_SHADER, `#version 300 es
       precision highp float;
       in vec3 tint;
       out vec4 result;
-      void main(){result=vec4(tint,1.);}`);
+      ${lighting}
+      void main(){result=vec4(${lighting?'material(tint)':'tint'},1.);}`);
     gl.linkProgram(program);
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
       throw Error(gl.getProgramInfoLog(program) || 'Shader link failed');
@@ -67,6 +70,7 @@ function createPipeline(gl: WebGL2RenderingContext) {
   gl.clearColor(.027,.043,.075,1);
   return {
     program,
+    look: lighting?gl.getUniformLocation(program, 'look'):null,
     matrix: gl.getUniformLocation(program, 'projection'),
     dive: gl.getUniformLocation(program, 'dive'),
     eye: gl.getUniformLocation(program, 'eye'),
@@ -111,13 +115,13 @@ export class Resolution {
 
 type Mesh = {buffer: WebGLBuffer; count: number};
 
-export function init(canvas: HTMLCanvasElement, opening?:()=>Float32Array, scenery=scene) {
+export function init(canvas: HTMLCanvasElement, opening?:()=>Float32Array, scenery=scene, lighting='') {
   const OPENING = MODEL + 1;
   let lastWideFrame=false;
   const context = canvas.getContext('webgl2', {antialias:true, alpha:false});
   if (!context) throw Error('WebGL 2 unavailable. Enable graphics acceleration to explore.');
   const gl = context;
-  let pipeline = createPipeline(gl);
+  let pipeline = createPipeline(gl,lighting);
   const meshes = new Map<number, Mesh>();
   let yaw=0,pitch=0,zoom=1;
   let model: Float32Array | null = null;
@@ -151,7 +155,7 @@ export function init(canvas: HTMLCanvasElement, opening?:()=>Float32Array, scene
   }
   function onRestored() {
     if (disposed || !lost) return;
-    pipeline = createPipeline(gl);
+    pipeline = createPipeline(gl,lighting);
     lastDive=0;
     resolution = new Resolution();
     lost = false;
@@ -204,6 +208,7 @@ export function init(canvas: HTMLCanvasElement, opening?:()=>Float32Array, scene
       gl.uniform1f(pipeline.dive,dive);
       lastDive=dive;
     }
+    if(pipeline.look!==null)gl.uniform1i(pipeline.look,index===MODEL?0:index===OPENING?6:index+1);
     gl.drawArrays(gl.TRIANGLES,0,mesh.count);
     painted=index;lastYaw=yaw;lastPitch=pitch;lastZoom=zoom;
   }

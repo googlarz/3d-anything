@@ -1,3 +1,9 @@
+# 3D Anything 0.3.43
+
+- Add view-dependent highlights, wet-road and lantern reflections, atmospheric lighting and surface detail across all six web demo scenes.
+- Reshape the helmet visor and Duskmaw anatomy, smooth jellyfish highlights and refresh the gallery previews.
+- Keep the SDK shader and imported GLB colors unchanged. Physical camera behavior and device frame rates remain unverified.
+
 # 3D Anything 0.3.42
 
 - Keep the viewpoint above the ground in Turbo Sunset and Spirit Gates with a continuous vertical response. Leave tracking, imported models and other scenes unrestricted.

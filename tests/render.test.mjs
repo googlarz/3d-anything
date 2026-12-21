@@ -3,12 +3,14 @@ import assert from 'node:assert/strict';
 import {init} from '../dist/render.js';
 
 const eye = {x:.08,y:-.04,z:.60};
-import {standoff,gallery,galleryEye,diveOffset} from '../dist/neon.js';
-function setup(opening) {
-  const calls = {views:0, matrices:0, uploads:[], draws:[], deletes:[], programs:0, releases:0};
+import {standoff,gallery,galleryEye,diveOffset,lighting} from '../dist/neon.js';
+function setup(opening,scenery,material) {
+  const calls = {looks:[],sources:[],views:0, matrices:0, uploads:[], draws:[], deletes:[], programs:0, releases:0};
   let bound, position;
   const gl = new Proxy({
     createBuffer() { return {}; },
+    shaderSource(_,source){calls.sources.push(source)},
+    uniform1i(_,look){calls.looks.push(look)},
     createProgram() { calls.programs++; return {}; },
     deleteProgram() { calls.releases++; },
     bindBuffer(_, buffer) { bound = buffer; },
@@ -22,7 +24,7 @@ function setup(opening) {
   const canvas = Object.assign(new EventTarget(), {
     getContext:()=>gl, clientWidth:961, clientHeight:543,
   });
-  return {draw:init(canvas,opening), canvas, calls};
+  return {draw:init(canvas,opening,scenery,material), canvas, calls};
 }
 
 test('scene switches reuse uploaded buffers and dispose frees each exactly once',()=>{
@@ -222,4 +224,19 @@ test('Duskmaw dives once, reuses geometry and stops repainting after landing',()
   assert.equal(Math.abs(prev),0);
   assert.equal(calls.draws.length,5);
   assert.equal(calls.uploads.length,1);
+});
+
+test('gallery lighting is isolated from SDK and imported meshes across context loss',()=>{
+  const sdk=setup();
+  sdk.draw(0,eye);
+  assert.ok(!sdk.calls.sources.some(source=>source.includes('vec3 material')));
+  const {draw,canvas,calls}=setup(standoff,gallery,lighting);
+  draw.setModel(new Float32Array(18));
+  for(const index of [6,0,1,2,3,4,5])draw(index,eye);
+  assert.deepEqual(calls.looks,[6,1,2,3,4,5,0]);
+  canvas.dispatchEvent(new Event('webglcontextlost'));
+  canvas.dispatchEvent(new Event('webglcontextrestored'));
+  draw(6,eye);
+  assert.equal(calls.looks.at(-1),6);
+  assert.equal(calls.sources.filter(source=>source.includes('vec3 material')).length,2);
 });

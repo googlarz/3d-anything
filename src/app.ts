@@ -1,4 +1,4 @@
-import {standoff,gallery,galleryEye,diveOffset} from './neon.js';
+import {standoff,gallery,galleryEye,diveOffset,lighting} from './neon.js';
 import {TrackingController} from './tracking.js';
 import {Motion,DisplayMotion,startBrowser,type Sample} from './index.js';
 import {init} from './render.js';
@@ -537,6 +537,6 @@ function frame(time:number){
   requestAnimationFrame(frame);
 }
 try{
-  draw=init(canvas,standoff,gallery);
+  draw=init(canvas,standoff,gallery,lighting);
   frame(performance.now());
 }catch(e){showError(String(e));hint.textContent='Enable graphics acceleration to view the 3D scene.'}
