@@ -57,6 +57,8 @@ export class Patch {
     this.last = { x, y, scale: 1, score: 1 };
   }
   private pending?: Match;
+  private dx=0;
+  private dy=0;
   private lost = 0;
   private lostPreview?: Uint8Array;
   private lastSweep = -1;
@@ -395,10 +397,25 @@ export class Patch {
       // require all four anchors and a second consistent tilted match.
       const crowdReturn=nearbyOnly && this.lost>0;
       if (match.score < 0.90 && this.lost < 3) {
-        const anchored = this.anchors(gray, prev, crowdReturn);
+        // Predict the center of the four tile searches only. Each vote
+        // still needs original texture and a consistent geometric fit.
+        const moving=!nearbyOnly && !this.lost && Math.hypot(this.dx,this.dy)>2;
+        const predicted=moving ? {...prev,x:prev.x+this.dx*.75,y:prev.y+this.dy*.75} : prev;
+        const anchored=this.anchors(gray,predicted,crowdReturn) ??
+          (moving ? this.anchors(gray,prev) : undefined);
         if (anchored) match = anchored;
+        else if(!nearbyOnly && !this.lost && match.score<.86 && rough.score>.45){
+          const shifted=this.anchors(gray,{...rough,angle:prev.angle},true);
+          if(shifted)match=shifted;
+        }
       }
       const threshold = crowdReturn || this.lost >= 2 ? 0.86 : 0.78;
+      // A marginal local peak can mask a stronger tilted return. Require
+      // all four tiles and the existing second-frame confirmation.
+      if(!nearbyOnly && this.pending && match.score<.86){
+        const verified=this.anchors(gray,this.pending,true);
+        if(verified && this.confirms(prev,verified,false))match=verified;
+      }
       if (match.angle === undefined && match.score < threshold && this.pending) {
         const pending = this.pending;
         match = pending.angle === undefined
@@ -445,6 +462,9 @@ export class Patch {
       this.lost++;
       return null;
     }
+    const follow=!nearbyOnly && !this.lost && !large;
+    this.dx=follow?match.x-prev.x:0;
+    this.dy=follow?match.y-prev.y:0;
     this.pending = undefined;
     this.lost = 0;
     this.lastSweep = -1;

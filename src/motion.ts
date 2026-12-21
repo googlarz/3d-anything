@@ -41,6 +41,8 @@ export class Motion {
   private period=1000/30;
   private sampleInterval=0;
   private deliveryMs=0;
+  private meanDelay=0;
+  private jitter=0;
   private delay=0;
   private coast?:Eye;
   private shake={x:0,y:0};
@@ -85,7 +87,7 @@ export class Motion {
     this.shake={x:0,y:0};
     this.period=1000/30;
     this.sampleInterval=0;
-    this.deliveryMs=this.delay=0;
+    this.meanDelay=this.jitter=this.deliveryMs=this.delay=0;
     this.speed={x:0,y:0};
     this.glide=undefined;
     this.candidate=this.lastRaw=this.priorRaw=undefined;
@@ -110,7 +112,7 @@ export class Motion {
         this.speed={x:0,y:0};
         this.glide=undefined;
       }
-      this.delay=0;
+      this.meanDelay=this.jitter=this.delay=0;
       this.candidates = [];
       this.candidate=undefined;
       if(!this.baseline)this.calibrationMisses++;
@@ -198,6 +200,16 @@ export class Motion {
       // invalid clocks or faster delivery so a single late frame cannot steer.
       const latency=arrivalMs-nowMs;
       this.deliveryMs=latency>=0&&latency<=220?latency:0;
+      // Estimate transport variation independently of the conservative
+      // delay used for stale-frame protection. Never learn across a gap.
+      const variation=Math.abs(this.deliveryMs-this.meanDelay);
+      if(!this.meanDelay||!this.deliveryMs||gap!==interval||gap>90||nowMs<this.recovery||variation>45){
+        this.meanDelay=this.deliveryMs;
+        this.jitter=0;
+      }else{
+        this.jitter=mix(this.jitter,variation,.25);
+        this.meanDelay=mix(this.meanDelay,this.deliveryMs,.15);
+      }
       this.delay=gap>90||nowMs<this.recovery||!(latency>=0&&latency<=220)
         ? 0 : Math.min(latency,mix(this.delay,Math.min(80,latency),.2));
       // At 4–6 Hz a normal frame can be >160 ms apart. Allow a larger
@@ -329,6 +341,18 @@ export class Motion {
       const travel=(.44+.46*extra/14)*(phase-midpoint);
       const ramp=38+extra*.65+transport+travel;
       lead=mix(lead,ramp*clamp((100-sinceDelivery)/35,0,1),blend);
+    }
+    // With uneven delivery, restarting the ramp at every callback
+    // produces alternating pauses and jumps. Use capture-relative time
+    // around a smoothed delivery offset while the source stays fresh.
+    if(this.jitter>0 && this.delay>20 && this.deliveryMs<=120 && this.meanDelay>20){
+      const phase=elapsed-this.meanDelay;
+      // At high capture rates there is less time to bridge before the
+      // next measurement. Reduce lead around direction changes.
+      const center=this.period/2-1000/120+7*clamp((45-this.period)/28,0,1);
+      const ramp=38+extra*.65+transport+clamp(phase-center,-32,45);
+      const fresh=clamp((100-elapsed+this.deliveryMs)/35,0,1);
+      lead=mix(lead,ramp*fresh,clamp(this.jitter/5,0,1));
     }
     const factor=Math.min(1,Math.hypot(this.speed.x,this.speed.y)/.00005);
     p.x+=clamp(this.speed.x*lead*factor,-.0285,.0285);

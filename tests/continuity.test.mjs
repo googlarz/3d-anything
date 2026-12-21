@@ -752,3 +752,35 @@ test('delayed 15 Hz video keeps advancing between samples on a 60 Hz display',()
     assert.ok(r.roughnessMM<.55&&r.rmseMM<1.95&&r.lagMs<=delay+31,JSON.stringify(r));
   }
 });
+
+test('uneven delivery keeps solo motion smooth through turns without flattening travel',()=>{
+  for(const hz of [15,24,30,60]){
+    const motion=new Motion(1,true),display=new DisplayMotion();
+    let next=0,square=0,peak=0,last=0,step=0,seed=1,low=0,high=0;
+    const frames=Array.from({length:20*hz},(_,i)=>{
+      const t=i*1000/hz;
+      seed=Math.imul(seed,1664525)+1013904223>>>0;
+      return {t,at:t+60+20*(seed/2147483648-1)};
+    });
+    for(let i=0;i<1200;i++){
+      const now=i*1000/60;
+      while(frames[next]?.at<=now){
+        const {t,at}=frames[next++];
+        motion.push({...base,x:.5-.12*Math.sin(Math.max(0,t-1000)*.003)},t,at);
+      }
+      const x=display.step(motion.read(now),now,1.15).x*1000;
+      if(i>100){
+        square+=(x-last-step)**2;
+        peak=Math.max(peak,Math.abs(x-last));
+        low=Math.min(low,x);high=Math.max(high,x);
+      }
+      step=x-last;last=x;
+    }
+    assert.ok(high-low>125);
+    assert.ok(Math.sqrt(square/1099)<(hz===15?.40:.21));
+    assert.ok(peak<(hz===15?4.3:3.8));
+    assert.deepEqual(motion.read(20250),motion.read(20500));
+    motion.reset();
+    assert.deepEqual(motion.read(21000),{x:0,y:0,z:.6});
+  }
+});

@@ -1,3 +1,9 @@
+# 3D Anything 0.3.37
+
+- Keep following a solo viewer through head turns and uneven capture intervals. Use recent movement to center local searches and verify uncertain returns against all four original corner templates. Keep the existing crowd and relocation limits.
+- Smooth uneven camera delivery with a rolling timing estimate. Clear it on interrupted tracking, large timing changes and reset. Stable feeds retain their existing response.
+- Synthetic moving portraits with irregular spacing reduced missed samples from 220 to 66 of 2,828. At 30 Hz and 60 ± 20 ms delivery delay the RMS second difference of displayed position dropped from 0.353 to 0.166 mm. Physical camera behavior remains unverified.
+
 # 3D Anything 0.3.36
 
 - Smooth ordinary solo travel between delayed camera frames. Use the actual delivery time to spread movement across the expected capture interval while keeping the displacement cap.

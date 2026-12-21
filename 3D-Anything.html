@@ -158,7 +158,7 @@ body:is(:fullscreen,.focus) #leave{display:flex}
   <button id="tour" aria-pressed="false">Play all scenes</button>
   <button id="clear" hidden>Remove model</button>
 </section>
-<footer><span id="hint" role="status">Move your pointer or drag to explore. Scroll to move closer.</span><span>v0.3.36</span></footer>
+<footer><span id="hint" role="status">Move your pointer or drag to explore. Scroll to move closer.</span><span>v0.3.37</span></footer>
 </main><script>(()=>{const modules={"./viewers.js":function(exports,require){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -1172,6 +1172,8 @@ class Motion {
     period = 1000 / 30;
     sampleInterval = 0;
     deliveryMs = 0;
+    meanDelay = 0;
+    jitter = 0;
     delay = 0;
     coast;
     shake = { x: 0, y: 0 };
@@ -1212,7 +1214,7 @@ class Motion {
         this.shake = { x: 0, y: 0 };
         this.period = 1000 / 30;
         this.sampleInterval = 0;
-        this.deliveryMs = this.delay = 0;
+        this.meanDelay = this.jitter = this.deliveryMs = this.delay = 0;
         this.speed = { x: 0, y: 0 };
         this.glide = undefined;
         this.candidate = this.lastRaw = this.priorRaw = undefined;
@@ -1238,7 +1240,7 @@ class Motion {
                 this.speed = { x: 0, y: 0 };
                 this.glide = undefined;
             }
-            this.delay = 0;
+            this.meanDelay = this.jitter = this.delay = 0;
             this.candidates = [];
             this.candidate = undefined;
             if (!this.baseline)
@@ -1327,6 +1329,17 @@ class Motion {
             // invalid clocks or faster delivery so a single late frame cannot steer.
             const latency = arrivalMs - nowMs;
             this.deliveryMs = latency >= 0 && latency <= 220 ? latency : 0;
+            // Estimate transport variation independently of the conservative
+            // delay used for stale-frame protection. Never learn across a gap.
+            const variation = Math.abs(this.deliveryMs - this.meanDelay);
+            if (!this.meanDelay || !this.deliveryMs || gap !== interval || gap > 90 || nowMs < this.recovery || variation > 45) {
+                this.meanDelay = this.deliveryMs;
+                this.jitter = 0;
+            }
+            else {
+                this.jitter = mix(this.jitter, variation, .25);
+                this.meanDelay = mix(this.meanDelay, this.deliveryMs, .15);
+            }
             this.delay = gap > 90 || nowMs < this.recovery || !(latency >= 0 && latency <= 220)
                 ? 0 : Math.min(latency, mix(this.delay, Math.min(80, latency), .2));
             // At 4–6 Hz a normal frame can be >160 ms apart. Allow a larger
@@ -1462,6 +1475,18 @@ class Motion {
             const travel = (.44 + .46 * extra / 14) * (phase - midpoint);
             const ramp = 38 + extra * .65 + transport + travel;
             lead = mix(lead, ramp * clamp((100 - sinceDelivery) / 35, 0, 1), blend);
+        }
+        // With uneven delivery, restarting the ramp at every callback
+        // produces alternating pauses and jumps. Use capture-relative time
+        // around a smoothed delivery offset while the source stays fresh.
+        if (this.jitter > 0 && this.delay > 20 && this.deliveryMs <= 120 && this.meanDelay > 20) {
+            const phase = elapsed - this.meanDelay;
+            // At high capture rates there is less time to bridge before the
+            // next measurement. Reduce lead around direction changes.
+            const center = this.period / 2 - 1000 / 120 + 7 * clamp((45 - this.period) / 28, 0, 1);
+            const ramp = 38 + extra * .65 + transport + clamp(phase - center, -32, 45);
+            const fresh = clamp((100 - elapsed + this.deliveryMs) / 35, 0, 1);
+            lead = mix(lead, ramp * fresh, clamp(this.jitter / 5, 0, 1));
         }
         const factor = Math.min(1, Math.hypot(this.speed.x, this.speed.y) / .00005);
         p.x += clamp(this.speed.x * lead * factor, -.0285, .0285);
@@ -2253,6 +2278,8 @@ class Patch {
         this.last = { x, y, scale: 1, score: 1 };
     }
     pending;
+    dx = 0;
+    dy = 0;
     lost = 0;
     lostPreview;
     lastSweep = -1;
@@ -2642,11 +2669,28 @@ class Patch {
             // require all four anchors and a second consistent tilted match.
             const crowdReturn = nearbyOnly && this.lost > 0;
             if (match.score < 0.90 && this.lost < 3) {
-                const anchored = this.anchors(gray, prev, crowdReturn);
+                // Predict the center of the four tile searches only. Each vote
+                // still needs original texture and a consistent geometric fit.
+                const moving = !nearbyOnly && !this.lost && Math.hypot(this.dx, this.dy) > 2;
+                const predicted = moving ? { ...prev, x: prev.x + this.dx * .75, y: prev.y + this.dy * .75 } : prev;
+                const anchored = this.anchors(gray, predicted, crowdReturn) ??
+                    (moving ? this.anchors(gray, prev) : undefined);
                 if (anchored)
                     match = anchored;
+                else if (!nearbyOnly && !this.lost && match.score < .86 && rough.score > .45) {
+                    const shifted = this.anchors(gray, { ...rough, angle: prev.angle }, true);
+                    if (shifted)
+                        match = shifted;
+                }
             }
             const threshold = crowdReturn || this.lost >= 2 ? 0.86 : 0.78;
+            // A marginal local peak can mask a stronger tilted return. Require
+            // all four tiles and the existing second-frame confirmation.
+            if (!nearbyOnly && this.pending && match.score < .86) {
+                const verified = this.anchors(gray, this.pending, true);
+                if (verified && this.confirms(prev, verified, false))
+                    match = verified;
+            }
             if (match.angle === undefined && match.score < threshold && this.pending) {
                 const pending = this.pending;
                 match = pending.angle === undefined
@@ -2698,6 +2742,9 @@ class Patch {
             this.lost++;
             return null;
         }
+        const follow = !nearbyOnly && !this.lost && !large;
+        this.dx = follow ? match.x - prev.x : 0;
+        this.dy = follow ? match.y - prev.y : 0;
         this.pending = undefined;
         this.lost = 0;
         this.lastSweep = -1;

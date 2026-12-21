@@ -468,3 +468,37 @@ test('solo motion retains the target and bounds display steps through natural tu
   assert.ok(maxStep<5);
   assert.ok(Math.sqrt(square/steps)<.21);
 });
+
+test('solo roll, yaw and expression changes survive uneven capture intervals',()=>{
+  const frames=Array.from({length:180},(_,i)=>movingFace(i));
+  const patterns=[[1,2,1,3,1,4],[1,1,1,5,1,2],[2,3,2,4,2,5],[1,1,6,1,1,1],[3,4,5,3],[2,2,3,2,2,5,2,3]];
+  let total=0,misses=0;
+  for(const pattern of patterns)for(let phase=0;phase<pattern.length;phase++){
+    const patch=new Patch();
+    let run=0;
+    for(let i=0,k=phase;i<frames.length;i+=pattern[k++%pattern.length]){
+      const {frame,x,y}=frames[i];
+      const sample=patch.read(frame);
+      total++;
+      if(!sample){
+        misses++;
+        assert.ok(++run<=3,'prolonged dropout at '+i);
+        continue;
+      }
+      run=0;
+      assert.ok(Math.hypot(sample.x*160-x,sample.y*90-y)<2,'wrong position at '+i);
+    }
+  }
+  assert.equal(total,2828);
+  assert.ok(misses<=70,'missed '+misses);
+});
+
+test('motion history cannot carry an old patch across a crowd or a blank frame',()=>{
+  for(const crowd of [true,false]){
+    const p=new Patch();
+    for(const dx of [0,3,6,9])check(p.read(portrait(dx)),dx,0);
+    if(!crowd)assert.equal(p.read(new Uint8Array(14400)),null);
+    assert.equal(p.read(portrait(22),false,crowd),null);
+    check(p.read(portrait(9),false,crowd),9,0);
+  }
+});
