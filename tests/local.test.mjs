@@ -405,3 +405,23 @@ test('a displaced return after a textured occluder confirms on its second frame'
     check(p.read(portrait(dx)),dx,0);
   }
 });
+
+test('late detector validation follows the capture position through lateral travel',()=>{
+  for(const sign of [-1,1])for(const delay of [3,4,5,6]){
+    const lock=new FaceLock('locked');
+    const box={x:.5,y:.5+1/90,size:.16};
+    for(const t of [0,50])lock.observe([box],t,portrait());
+    let pending;
+    for(let i=0;i<120;i++){
+      const dx=sign*3*(10-Math.abs(i%20-10)),g=portrait(dx),t=100+i*33;
+      const sample=lock.read(g,t);
+      assert.ok(sample,'lost at '+[sign,delay,i]);
+      assert.ok(Math.abs(sample.x*160-80-dx)<1);
+      if(i%10===0){
+        lock.startScan(t);
+        pending={t,box:{...box,x:.5+dx/160},g};
+      }
+      if(i%10===delay)lock.observe([pending.box],pending.t,pending.g);
+    }
+  }
+});

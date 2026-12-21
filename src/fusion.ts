@@ -37,6 +37,7 @@ export class FaceLock {
   invalidate(){
     if(this.choice && (this.explicit||this.policy==='locked'))this.acquired=true;
     this.choice=this.box=undefined;
+    this.scan=undefined;
     this.viewers.clear();this.seedId=undefined;
     this.crowdAt=this.lastDetection=this.lastGood=this.severalAt=this.lastCandidate=-Infinity;
     this.patch=this.anchor=this.anchorFrame=this.pending=undefined;
@@ -45,6 +46,13 @@ export class FaceLock {
   get requiresSelection(){return this.waitingForChoice || (this.explicit||this.policy==='locked')&&this.acquired&&!this.patch}
   private patch?:Patch;
   private box?:Box;
+  // Only one detector job can be in flight. Preserve its geometry, never
+  // a history of frames, and retire it on any break in visual continuity.
+  private scan?:{time:number;box:Box};
+  startScan(time:number){
+    this.scan=this.patch && !this.misses && this.box && time===this.lastGood
+      ? {time,box:this.box} : undefined;
+  }
   private pending?:Box;
   private pendingAt=-Infinity;
   private anchorFrame?:Uint8Array;
@@ -91,6 +99,7 @@ export class FaceLock {
     this.patch=undefined;
     this.box=this.pending=this.anchor=this.anchorFrame=undefined;
     this.ambiguous=false;
+    this.scan=undefined;
     this.viewers.clear();this.seedId=undefined;
     this.crowdAt=this.lastDetection=this.lastGood=this.severalAt=-Infinity;
   }
@@ -112,6 +121,7 @@ export class FaceLock {
     // A previous face size is only a short-lived geometric prior. A viewer
     // returning farther from the screen must be able to acquire a fresh lock.
     if(time-this.lastGood>2600 && time-this.lastDetection>2600){
+      this.scan=undefined;
       this.patch=undefined;
       this.ambiguous=false;
       this.box=undefined;
@@ -141,7 +151,8 @@ export class FaceLock {
       this.ambiguous=true;
       return;
     }
-    const prev=this.box;
+    const prev=this.scan?.time===time && this.lastGood-time<=220 ? this.scan.box : this.box;
+    this.scan=undefined;
     let best:Box|undefined, cost=Infinity,runnerUp=Infinity;
     for(const box of boxes){
       const d=prev?this.distance(box,prev):Math.hypot(box.x-(this.choice?.x??.5),(box.y-(this.choice?.y??.5))*this.aspect);
@@ -236,6 +247,7 @@ export class FaceLock {
     const grace=this.crossing?crossingWindowMs:700;
     if(time-Math.max(this.lastGood,this.lockedAt)>grace){
       this.waitingForChoice=this.policy==='sticky' && (this.explicit||this.crowded);
+      this.scan=undefined;
       this.patch=undefined;
       this.ambiguous=false;
       return null;
@@ -250,6 +262,7 @@ export class FaceLock {
         this.lastDetection=this.lockedAt=-Infinity;
         return null;
       }
+      this.scan=undefined;
       this.misses++;
       return null;
     }
@@ -269,6 +282,7 @@ export class FaceLock {
     const continuous=gap<tolerance && this.misses===0 && time-this.lastCandidate>1200;
     if(!continuous && time-this.lastDetection>2200 && time-this.lockedAt>2200){
       this.waitingForChoice=this.policy==='sticky' && (this.explicit||this.crowded);
+      this.scan=undefined;
       this.patch=undefined;
       return null;
     }
@@ -460,6 +474,7 @@ export function cameraReader(emit:(value:Sample|null)=>void,notify:(message:stri
       if(!busy && frameTime-capturedAt>=budget.interval(lock.detectionInterval)){
         busy=true;retired=false;
         capturedAt=frameTime;
+        lock.startScan(frameTime);
         snapshot.set(gray);
         const w=Math.min(256,Math.round(256/ratio)),h=Math.min(256,Math.round(256*ratio));
         if(fine.width!==w)fine.width=w;

@@ -708,3 +708,40 @@ test('explicit Auto selection cannot pass to a new solo visitor after expiry',()
   for(const t of [3350,3400])lock.observe([{...box,x:.75}],t,frame(120));
   assert.ok(lock.read(frame(120),3410));
 });
+
+test('two missed captures never reverse steady travel with delayed delivery',()=>{
+  for(const latency of [40,80,120])for(const direction of [-1,1]){
+    const m=new Motion(1,true),d=new DisplayMotion();
+    let last=0,delta=0;
+    for(let i=0;i<96;i++){
+      const t=i*1000/60,step=Math.max(0,i-42);
+      if(i%2===0)m.push([56,58,74,76].includes(i)?null:{...base,x:.5-direction*step*.007},t,t+latency);
+      const x=direction*d.step(m.read(t+latency),t+latency,1.15).x*1000;
+      if(i>48){
+        assert.ok(x>=last-.001);
+        assert.ok(Math.abs(x-last-delta)<1.8);
+      }
+      delta=x-last;last=x;
+    }
+  }
+});
+
+test('one-pixel stationary jitter stays bounded across capture rates and releases on movement',()=>{
+  for(const hz of [15,30,60]){
+    const m=new Motion(1,true),d=new DisplayMotion();
+    let seed=41,sq=0,max=0,last=0;
+    for(let i=0;i<720;i++){
+      const t=i*1000/60;
+      if(i%(60/hz)===0){
+        seed=Math.imul(seed,1664525)+1013904223>>>0;
+        m.push({...base,x:.5+(seed/2147483648-1)/160},t,t+50);
+      }
+      const x=d.step(m.read(t+50),t+50,1.15).x*1000;
+      if(i>120){sq+=(x-last)**2;max=Math.max(max,Math.abs(x-last))}
+      last=x;
+    }
+    assert.ok(Math.sqrt(sq/599)<.1&&max<.6);
+    m.push({...base,x:.44},12000,12050);
+    assert.ok(m.read(12050).x>.018);
+  }
+});

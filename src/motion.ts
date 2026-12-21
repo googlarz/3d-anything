@@ -13,6 +13,7 @@ type Eye = { x: number; y: number; z: number };
 // accelerated catch-up keep their own stricter motion gates.
 export const maxCaptureInterval=375;
 
+const shakeThreshold=2.4;
 const home = { x: 0, y: 0, z: 0.60 };
 
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
@@ -40,6 +41,8 @@ export class Motion {
   private period=1000/30;
   private sampleInterval=0;
   private delay=0;
+  private coast?:Eye;
+  private shake={x:0,y:0};
   private speed={x:0,y:0};
   private glide?:{x:number;y:number;at:number};
   private priorRaw?: {x:number;y:number;span:number};
@@ -77,6 +80,8 @@ export class Motion {
     this.initial=[];
     this.calibrationMisses=this.calibrationHits=0;
     this.eye = home;
+    this.coast=undefined;
+    this.shake={x:0,y:0};
     this.period=1000/30;
     this.sampleInterval=0;
     this.delay=0;
@@ -89,12 +94,21 @@ export class Motion {
   /** Capture time and optional arrival time must use the same monotonic clock. */
   push(sample: Sample | null, nowMs: number, arrivalMs=nowMs): void {
     if (!Number.isFinite(nowMs) || nowMs <= this.latest) return;
-    const interval=nowMs-this.latest;
+    const previous=this.latest;
+    const interval=nowMs-previous;
     const priorInterval=this.sampleInterval;
     if(interval<=maxCaptureInterval)this.sampleInterval=interval;
     this.latest = nowMs;
     if (!sample || !(sample.x >= 0 && sample.x <= 1 && sample.y >= 0 && sample.y <= 1 &&
         sample.span >= 0.025 && sample.span <= 0.6 && Math.abs(sample.yaw) <= 0.85)) {
+      // Hold the estimated presentation position through a short dropout.
+      // Resetting transport compensation alone would move the scene
+      // backwards as soon as the first missing sample arrives.
+      if(this.ready && this.continuous && this.seen===previous && interval<=90 && this.delay>0){
+        this.coast=this.read(Math.min(nowMs+this.delay,this.seen+this.delay+this.period*.5));
+        this.speed={x:0,y:0};
+        this.glide=undefined;
+      }
       this.delay=0;
       this.candidates = [];
       this.candidate=undefined;
@@ -198,11 +212,24 @@ export class Motion {
         }
         if(!slowX&&!slowY)this.recovery=nowMs+155;
       }
+      // Repeated tiny reversals suggest localization noise. A single
+      // reversal or sustained travel must keep normal response.
+      for(const axis of ['x','y'] as const){
+        const delta=(axis==='x'?x:y)-last[axis];
+        if(!this.priorRaw||gap!==interval||gap>90||this.candidate||Math.abs(delta)>.009){
+          this.shake[axis]=0;
+          continue;
+        }
+        const previousDelta=last[axis]-this.priorRaw[axis];
+        const turn=previousDelta*delta<0 && Math.abs(previousDelta)<.009;
+        this.shake[axis]=clamp(this.shake[axis]+(turn?1:-.7),0,4);
+      }
       this.priorRaw=gap===interval&&gap<=275?last:undefined;
       this.lastRaw={x,y,span};
       this.candidate=undefined;
     }
     const prior = this.held(nowMs);
+    this.coast=undefined;
     const dt = Math.min(nowMs - this.seen, 50);
     // Frequent samples allow a faster positional response. Average their
     // noisier finite differences over more frames before predicting.
@@ -226,6 +253,11 @@ export class Motion {
       z: follow(prior.z, clamp(this.distance * this.baseline.span / span, 0.28, 1.2), 0.9),
     };
     if(this.continuous){
+      for(const axis of ['x','y'] as const){
+        if(this.shake[axis]>=shakeThreshold && Math.abs(this.eye[axis]-prior[axis])<.006){
+          this.eye[axis]=mix(prior[axis],this.eye[axis],.24);
+        }
+      }
       // A missed frame should not immediately change the prediction window.
       if(gap>=8 && gap<=90)this.period=mix(this.period,gap,.2);
       for(const axis of ['x','y'] as const){
@@ -238,7 +270,7 @@ export class Motion {
         const moving=clamp(Math.abs(speed)/.00006,0,1);
         const gain=.7-.3*highRate+.55*slow*moving;
         const estimate=mix(old,clamp(speed,-.00075,.00075),gain);
-        this.speed[axis]=gap>90||nowMs<this.recovery||speed*old<0||estimate*speed<0
+        this.speed[axis]=this.shake[axis]>=shakeThreshold||gap>90||nowMs<this.recovery||speed*old<0||estimate*speed<0
           ? 0 : clamp(estimate,-.00075,.00075);
       }
     }
@@ -289,6 +321,12 @@ export class Motion {
 
   private held(nowMs: number): Eye {
     if (!this.ready || !Number.isFinite(nowMs)) return { ...home };
+    if(this.coast && nowMs-this.seen<700){
+      // Release the small prediction offset before the ordinary home fade.
+      const progress=clamp((nowMs-this.seen-250)/450,0,1);
+      const blend=progress*progress*(3-2*progress);
+      return {x:mix(this.coast.x,this.eye.x,blend),y:mix(this.coast.y,this.eye.y,blend),z:this.eye.z};
+    }
     // Decay even when the camera stops delivering frames altogether.
     const t = clamp((nowMs - this.seen - (this.continuous?700:150)) / (this.continuous?1050:450), 0, 1);
     const blend = t * t * (3 - 2 * t);

@@ -158,7 +158,7 @@ body:is(:fullscreen,.focus) #leave{display:flex}
   <button id="tour" aria-pressed="false">Play all scenes</button>
   <button id="clear" hidden>Remove model</button>
 </section>
-<footer><span id="hint" role="status">Move your pointer or drag to explore. Scroll to move closer.</span><span>v0.3.34</span></footer>
+<footer><span id="hint" role="status">Move your pointer or drag to explore. Scroll to move closer.</span><span>v0.3.35</span></footer>
 </main><script>(()=>{const modules={"./viewers.js":function(exports,require){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -1147,6 +1147,7 @@ exports.DisplayMotion = exports.Motion = exports.maxCaptureInterval = void 0;
 // Acquisition and liveness tolerate 3 Hz with jitter. Prediction and
 // accelerated catch-up keep their own stricter motion gates.
 exports.maxCaptureInterval = 375;
+const shakeThreshold = 2.4;
 const home = { x: 0, y: 0, z: 0.60 };
 const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
 const mix = (a, b, t) => a + (b - a) * t;
@@ -1171,6 +1172,8 @@ class Motion {
     period = 1000 / 30;
     sampleInterval = 0;
     delay = 0;
+    coast;
+    shake = { x: 0, y: 0 };
     speed = { x: 0, y: 0 };
     glide;
     priorRaw;
@@ -1204,6 +1207,8 @@ class Motion {
         this.initial = [];
         this.calibrationMisses = this.calibrationHits = 0;
         this.eye = home;
+        this.coast = undefined;
+        this.shake = { x: 0, y: 0 };
         this.period = 1000 / 30;
         this.sampleInterval = 0;
         this.delay = 0;
@@ -1216,13 +1221,22 @@ class Motion {
     push(sample, nowMs, arrivalMs = nowMs) {
         if (!Number.isFinite(nowMs) || nowMs <= this.latest)
             return;
-        const interval = nowMs - this.latest;
+        const previous = this.latest;
+        const interval = nowMs - previous;
         const priorInterval = this.sampleInterval;
         if (interval <= exports.maxCaptureInterval)
             this.sampleInterval = interval;
         this.latest = nowMs;
         if (!sample || !(sample.x >= 0 && sample.x <= 1 && sample.y >= 0 && sample.y <= 1 &&
             sample.span >= 0.025 && sample.span <= 0.6 && Math.abs(sample.yaw) <= 0.85)) {
+            // Hold the estimated presentation position through a short dropout.
+            // Resetting transport compensation alone would move the scene
+            // backwards as soon as the first missing sample arrives.
+            if (this.ready && this.continuous && this.seen === previous && interval <= 90 && this.delay > 0) {
+                this.coast = this.read(Math.min(nowMs + this.delay, this.seen + this.delay + this.period * .5));
+                this.speed = { x: 0, y: 0 };
+                this.glide = undefined;
+            }
             this.delay = 0;
             this.candidates = [];
             this.candidate = undefined;
@@ -1328,11 +1342,24 @@ class Motion {
                 if (!slowX && !slowY)
                     this.recovery = nowMs + 155;
             }
+            // Repeated tiny reversals suggest localization noise. A single
+            // reversal or sustained travel must keep normal response.
+            for (const axis of ['x', 'y']) {
+                const delta = (axis === 'x' ? x : y) - last[axis];
+                if (!this.priorRaw || gap !== interval || gap > 90 || this.candidate || Math.abs(delta) > .009) {
+                    this.shake[axis] = 0;
+                    continue;
+                }
+                const previousDelta = last[axis] - this.priorRaw[axis];
+                const turn = previousDelta * delta < 0 && Math.abs(previousDelta) < .009;
+                this.shake[axis] = clamp(this.shake[axis] + (turn ? 1 : -.7), 0, 4);
+            }
             this.priorRaw = gap === interval && gap <= 275 ? last : undefined;
             this.lastRaw = { x, y, span };
             this.candidate = undefined;
         }
         const prior = this.held(nowMs);
+        this.coast = undefined;
         const dt = Math.min(nowMs - this.seen, 50);
         // Frequent samples allow a faster positional response. Average their
         // noisier finite differences over more frames before predicting.
@@ -1358,6 +1385,11 @@ class Motion {
             z: follow(prior.z, clamp(this.distance * this.baseline.span / span, 0.28, 1.2), 0.9),
         };
         if (this.continuous) {
+            for (const axis of ['x', 'y']) {
+                if (this.shake[axis] >= shakeThreshold && Math.abs(this.eye[axis] - prior[axis]) < .006) {
+                    this.eye[axis] = mix(prior[axis], this.eye[axis], .24);
+                }
+            }
             // A missed frame should not immediately change the prediction window.
             if (gap >= 8 && gap <= 90)
                 this.period = mix(this.period, gap, .2);
@@ -1371,7 +1403,7 @@ class Motion {
                 const moving = clamp(Math.abs(speed) / .00006, 0, 1);
                 const gain = .7 - .3 * highRate + .55 * slow * moving;
                 const estimate = mix(old, clamp(speed, -.00075, .00075), gain);
-                this.speed[axis] = gap > 90 || nowMs < this.recovery || speed * old < 0 || estimate * speed < 0
+                this.speed[axis] = this.shake[axis] >= shakeThreshold || gap > 90 || nowMs < this.recovery || speed * old < 0 || estimate * speed < 0
                     ? 0 : clamp(estimate, -.00075, .00075);
             }
         }
@@ -1422,6 +1454,12 @@ class Motion {
     held(nowMs) {
         if (!this.ready || !Number.isFinite(nowMs))
             return { ...home };
+        if (this.coast && nowMs - this.seen < 700) {
+            // Release the small prediction offset before the ordinary home fade.
+            const progress = clamp((nowMs - this.seen - 250) / 450, 0, 1);
+            const blend = progress * progress * (3 - 2 * progress);
+            return { x: mix(this.coast.x, this.eye.x, blend), y: mix(this.coast.y, this.eye.y, blend), z: this.eye.z };
+        }
         // Decay even when the camera stops delivering frames altogether.
         const t = clamp((nowMs - this.seen - (this.continuous ? 700 : 150)) / (this.continuous ? 1050 : 450), 0, 1);
         const blend = t * t * (3 - 2 * t);
@@ -3181,6 +3219,7 @@ class FaceLock {
         if (this.choice && (this.explicit || this.policy === 'locked'))
             this.acquired = true;
         this.choice = this.box = undefined;
+        this.scan = undefined;
         this.viewers.clear();
         this.seedId = undefined;
         this.crowdAt = this.lastDetection = this.lastGood = this.severalAt = this.lastCandidate = -Infinity;
@@ -3190,6 +3229,13 @@ class FaceLock {
     get requiresSelection() { return this.waitingForChoice || (this.explicit || this.policy === 'locked') && this.acquired && !this.patch; }
     patch;
     box;
+    // Only one detector job can be in flight. Preserve its geometry, never
+    // a history of frames, and retire it on any break in visual continuity.
+    scan;
+    startScan(time) {
+        this.scan = this.patch && !this.misses && this.box && time === this.lastGood
+            ? { time, box: this.box } : undefined;
+    }
     pending;
     pendingAt = -Infinity;
     anchorFrame;
@@ -3240,6 +3286,7 @@ class FaceLock {
         this.patch = undefined;
         this.box = this.pending = this.anchor = this.anchorFrame = undefined;
         this.ambiguous = false;
+        this.scan = undefined;
         this.viewers.clear();
         this.seedId = undefined;
         this.crowdAt = this.lastDetection = this.lastGood = this.severalAt = -Infinity;
@@ -3262,6 +3309,7 @@ class FaceLock {
         // A previous face size is only a short-lived geometric prior. A viewer
         // returning farther from the screen must be able to acquire a fresh lock.
         if (time - this.lastGood > 2600 && time - this.lastDetection > 2600) {
+            this.scan = undefined;
             this.patch = undefined;
             this.ambiguous = false;
             this.box = undefined;
@@ -3294,7 +3342,8 @@ class FaceLock {
             this.ambiguous = true;
             return;
         }
-        const prev = this.box;
+        const prev = this.scan?.time === time && this.lastGood - time <= 220 ? this.scan.box : this.box;
+        this.scan = undefined;
         let best, cost = Infinity, runnerUp = Infinity;
         for (const box of boxes) {
             const d = prev ? this.distance(box, prev) : Math.hypot(box.x - (this.choice?.x ?? .5), (box.y - (this.choice?.y ?? .5)) * this.aspect);
@@ -3405,6 +3454,7 @@ class FaceLock {
         const grace = this.crossing ? crossingWindowMs : 700;
         if (time - Math.max(this.lastGood, this.lockedAt) > grace) {
             this.waitingForChoice = this.policy === 'sticky' && (this.explicit || this.crowded);
+            this.scan = undefined;
             this.patch = undefined;
             this.ambiguous = false;
             return null;
@@ -3419,6 +3469,7 @@ class FaceLock {
                 this.lastDetection = this.lockedAt = -Infinity;
                 return null;
             }
+            this.scan = undefined;
             this.misses++;
             return null;
         }
@@ -3438,6 +3489,7 @@ class FaceLock {
         const continuous = gap < tolerance && this.misses === 0 && time - this.lastCandidate > 1200;
         if (!continuous && time - this.lastDetection > 2200 && time - this.lockedAt > 2200) {
             this.waitingForChoice = this.policy === 'sticky' && (this.explicit || this.crowded);
+            this.scan = undefined;
             this.patch = undefined;
             return null;
         }
@@ -3690,6 +3742,7 @@ function cameraReader(emit, notify, onFailure, policy = 'sticky', initialAspect 
                 busy = true;
                 retired = false;
                 capturedAt = frameTime;
+                lock.startScan(frameTime);
                 snapshot.set(gray);
                 const w = Math.min(256, Math.round(256 / ratio)), h = Math.min(256, Math.round(256 * ratio));
                 if (fine.width !== w)

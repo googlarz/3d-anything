@@ -1,3 +1,10 @@
+# 3D Anything 0.3.35
+
+- Compare delayed detector results with the selected patch at capture time, so continuous lateral travel does not invalidate a good lock. Discard the saved geometry after a missed match or a new selection.
+- Hold the estimated presentation position through brief delivery gaps instead of jumping back when prediction stops.
+- Dampen repeated small direction changes independently on each axis. Keep the existing response to sustained movement.
+- Tested with synthetic moving portraits, missing frames and stationary noise at 15, 30 and 60 Hz. Physical camera behavior remains unverified.
+
 # 3D Anything 0.3.34
 
 - Number recent detections in the mirrored preview. Focus it and press a number then Enter to select a nearby viewer. Reject stale or ambiguous numbered choices. DOM and spatialize expose short-lived candidate snapshots.
