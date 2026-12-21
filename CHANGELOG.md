@@ -1,3 +1,10 @@
+# 3D Anything 0.3.42
+
+- Keep the viewpoint above the ground in Turbo Sunset and Spirit Gates with a continuous vertical response. Leave tracking, imported models and other scenes unrestricted.
+- Replace Dragon Eye with Duskmaw, an original winged predator that dives once on entry and respects reduced motion. Refine all six scenes with baked lighting, materials and depth cues.
+- Test low views from -400 to +200 mm and retain the combined 8 MiB mesh limit.
+- Physical camera behavior remains unverified.
+
 # 3D Anything 0.3.41
 
 - Redesign Neon Standoff with swept helmet blades, illuminated optics and layered armor. Add Event Horizon, Dragon Eye, Turbo Sunset, Electric Abyss and Spirit Gates in the web demo.

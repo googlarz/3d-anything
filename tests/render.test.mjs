@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {init} from '../dist/render.js';
 
 const eye = {x:.08,y:-.04,z:.60};
-import {standoff,gallery} from '../dist/neon.js';
+import {standoff,gallery,galleryEye,diveOffset} from '../dist/neon.js';
 function setup(opening) {
   const calls = {views:0, matrices:0, uploads:[], draws:[], deletes:[], programs:0, releases:0};
   let bound, position;
@@ -187,4 +187,39 @@ test('gallery meshes stay finite, deterministic and within the static buffer bud
     bytes+=a.byteLength;
   }
   assert.ok(bytes<8*1024*1024);
+});
+
+test('low views stay above the road and shrine without clipping other scenes',()=>{
+  for(const index of [2,4]){
+    const floor=index===2?-.076:-.085;
+    let previous=-Infinity;
+    for(let i=-400;i<=200;i++){
+      const input=Object.freeze({...eye,y:i/1000});
+      const view=galleryEye(index,input);
+      assert.ok(view.y>=floor+.018);
+      assert.ok(view.y>=previous);
+      assert.equal(view.x,input.x);
+      assert.equal(view.z,input.z);
+      if(i>=-25)assert.equal(view,input);
+      previous=view.y;
+    }
+    const below=galleryEye(index,{...eye,y:-.02501});
+    assert.ok(Math.abs(below.y+.02501)<1e-10);
+  }
+  for(const i of [-1,0,1,3,5])assert.equal(galleryEye(i,eye),eye);
+});
+
+test('Duskmaw dives once, reuses geometry and stops repainting after landing',()=>{
+  const {draw,calls}=setup();
+  let prev=-1;
+  for(const ms of [0,320,500,745,910,1170,1300,5000]){
+    const z=diveOffset(ms);
+    assert.ok(z>=prev&&z<=0);
+    prev=z;
+    draw(1,eye,ms,0,true,z);
+  }
+  assert.equal(diveOffset(0),-.54);
+  assert.equal(Math.abs(prev),0);
+  assert.equal(calls.draws.length,5);
+  assert.equal(calls.uploads.length,1);
 });

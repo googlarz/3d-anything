@@ -29,6 +29,7 @@ function createPipeline(gl: WebGL2RenderingContext) {
       uniform mat4 projection;
       uniform vec3 eye;
       uniform vec3 rotation;
+      uniform float dive;
       out vec3 tint;
       void main(){
         tint=color;
@@ -39,6 +40,12 @@ function createPipeline(gl: WebGL2RenderingContext) {
           p.xz=mat2(a.x,-a.y,a.y,a.x)*p.xz;
           p.yz=mat2(b.x,b.y,-b.y,b.x)*p.yz;
           p*=rotation.z;
+        }
+        if(dive<0. && p.z>-.25){
+          float phase=1.+dive/.54;
+          float wing=smoothstep(.06,.24,abs(p.x));
+          p.y+=sin(phase*3.141593)*(.048-.142*wing);
+          p.z+=dive;
         }
         gl_Position=projection*vec4(p-eye,1.);
       }`);
@@ -61,6 +68,7 @@ function createPipeline(gl: WebGL2RenderingContext) {
   return {
     program,
     matrix: gl.getUniformLocation(program, 'projection'),
+    dive: gl.getUniformLocation(program, 'dive'),
     eye: gl.getUniformLocation(program, 'eye'),
     rotation: gl.getUniformLocation(program, 'rotation'),
   };
@@ -144,14 +152,15 @@ export function init(canvas: HTMLCanvasElement, opening?:()=>Float32Array, scene
   function onRestored() {
     if (disposed || !lost) return;
     pipeline = createPipeline(gl);
+    lastDive=0;
     resolution = new Resolution();
     lost = false;
   }
   canvas.addEventListener('webglcontextlost', onLost);
   canvas.addEventListener('webglcontextrestored', onRestored);
 
-  let painted=-1,lastYaw=0,lastPitch=0,lastZoom=1;
-  function draw(index: number, p: Eye, time = performance.now(),processingMs=0,skipUnchanged=false) {
+  let lastDive=0,painted=-1,lastYaw=0,lastPitch=0,lastZoom=1;
+  function draw(index: number, p: Eye, time = performance.now(),processingMs=0,skipUnchanged=false,dive=0) {
     if (disposed || lost) return;
     const cw = canvas.clientWidth, ch = canvas.clientHeight;
     if (!cw || !ch) return;
@@ -162,7 +171,7 @@ export function init(canvas: HTMLCanvasElement, opening?:()=>Float32Array, scene
     // Always sample resolution and size before deciding to reuse the frame.
     const wideFrame=index===OPENING || (scenery!==scene && index<MODEL);
     const samePose=wideFrame===lastWideFrame&&p.x===lastX&&p.y===lastY&&p.z===lastZ&&cw===lastWidth&&ch===lastHeight;
-    if(skipUnchanged && active && painted===index && samePose &&
+    if(skipUnchanged && active && painted===index && dive===lastDive && samePose &&
        w===viewportWidth && h===viewportHeight && canvas.width===w && canvas.height===h &&
        (index!==MODEL || (yaw===lastYaw && pitch===lastPitch && zoom===lastZoom)))return;
     if (canvas.width !== w) canvas.width = w;
@@ -191,6 +200,10 @@ export function init(canvas: HTMLCanvasElement, opening?:()=>Float32Array, scene
       lastX=p.x;lastY=p.y;lastZ=p.z;lastWidth=cw;lastHeight=ch;
     }
     gl.uniform3f(pipeline.rotation,yaw,pitch,index===MODEL?zoom:0);
+    if(dive!==lastDive){
+      gl.uniform1f(pipeline.dive,dive);
+      lastDive=dive;
+    }
     gl.drawArrays(gl.TRIANGLES,0,mesh.count);
     painted=index;lastYaw=yaw;lastPitch=pitch;lastZoom=zoom;
   }

@@ -1,4 +1,4 @@
-import {standoff,gallery} from './neon.js';
+import {standoff,gallery,galleryEye,diveOffset} from './neon.js';
 import {TrackingController} from './tracking.js';
 import {Motion,DisplayMotion,startBrowser,type Sample} from './index.js';
 import {init} from './render.js';
@@ -18,8 +18,10 @@ const showPreview=el('showPreview') as HTMLInputElement;
 const preview=el('preview'),guide=el('guide'),details=el('details'),error=el('error');
 const file=el('file') as HTMLInputElement;
 const offlineMessage='Move your pointer or drag to explore. Start camera for offline face tracking.';
-const scenes=['Neon Standoff','Event Horizon','Dragon Eye','Turbo Sunset','Electric Abyss','Spirit Gates','My model'];
+const scenes=['Neon Standoff','Event Horizon','Duskmaw','Turbo Sunset','Electric Abyss','Spirit Gates','My model'];
 const hold=el('hold'),responsive=el('responsive') as HTMLInputElement;
+const reducedMotion=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
+let entered=0,dive=0;
 let held=false,lastPose=home();
 function holdView(value:boolean){
   held=value;
@@ -207,7 +209,7 @@ function autoplay(value:boolean){
 function select(i:number,manual=true){
   if(i<0||i>=(modelLoaded?7:6))return;
   if(manual)setTour(false);
-  index=i;
+  index=i;entered=performance.now();dive=0;
   choices.forEach((b,j)=>b.setAttribute('aria-pressed',String(i===j)));
   choices[i].scrollIntoView?.({behavior:'instant',block:'nearest',inline:'nearest'});
   el('name').textContent=scenes[i];
@@ -504,7 +506,8 @@ function frame(time:number){
   const pose=held?lastPose:display.step(goal,time,session?Number(smoothing.value)||1:.72);
   lastPose=pose;
   if(index===6)draw.orient(rotation.x,rotation.y,rotation.scale);
-  draw(index===0?6:index-1,pose,time,session?cpuMs:0,true);
+  if(!held)dive=index===2&&!reducedMotion?.matches?diveOffset(time-entered):0;
+  draw(index===0?6:index-1,galleryEye(index-1,pose),time,session?cpuMs:0,true,dive);
   if(held)tag('View held · camera on','wait');
   else if(session&&tracking.status==='ambiguous')tag('Select your face or press R','wait');
   else if(session&&everDetected){

@@ -1,6 +1,6 @@
-# 3D Anything 0.3.41
+# 3D Anything 0.3.42
 
-[Open live demo](https://googlarz.github.io/3d-anything/) · [Integration examples](INTEGRATIONS.md) · [Download standalone demo](https://github.com/googlarz/3d-anything/releases/download/v0.3.41/3D-Anything.html)
+[Open live demo](https://googlarz.github.io/3d-anything/) · [Integration examples](INTEGRATIONS.md) · [Download standalone demo](https://github.com/googlarz/3d-anything/releases/download/v0.3.42/3D-Anything.html)
 
 A single-viewer head-coupled perspective prototype. Move sideways to reveal surfaces behind an occluder. Objects on the physical screen plane stay fixed. Both eyes see the same image.
 
@@ -28,7 +28,7 @@ Pointer movement works immediately. For production, self-host the script from a 
 
 **Hold view** — use H or Settings to freeze the perspective. Capture and tracking continue. Press H again to resume, or Stop camera to end capture. **Extra prediction** is optional for prompt 30–60 Hz input. It can reduce motion lag at the cost of slightly higher error on reversals.
 
-**Explore** — move the pointer or drag on touchscreens. The web demo opens on Neon Standoff, a masked figure aiming a fictional pistol toward you in a neon city. Explore Event Horizon, Dragon Eye, Turbo Sunset, Electric Abyss and Spirit Gates. The SDK keeps its original scene numbers. Use 1–6 or the arrow keys to browse scenes, R to recenter and F for fullscreen. Open `examples/Aurora.glb` to try an imported model. Drag to rotate and scroll to zoom. See [embedding and model support](ELEMENT.md).
+**Explore** — move the pointer or drag on touchscreens. The web demo opens on Neon Standoff, a masked figure aiming a fictional pistol toward you in a neon city. Explore Event Horizon, Duskmaw, Turbo Sunset, Electric Abyss and Spirit Gates. Duskmaw lunges toward you once when selected. Press 3 to replay. The system reduced-motion setting skips the lunge. The SDK keeps its original scene numbers. Use 1–6 or the arrow keys to browse scenes, R to recenter and F for fullscreen. Open `examples/Aurora.glb` to try an imported model. Drag to rotate and scroll to zoom. See [embedding and model support](ELEMENT.md).
 
 **Mac** — open 3D-Anything.command in Finder or run `sh native/window.sh` for the Apple Vision bridge. This needs Xcode Command Line Tools on first run. For a standalone SceneKit app, run `npm ci`, then `sh native/demo.sh` and open 3D-Anything.app. This local build is ad hoc signed.
 
