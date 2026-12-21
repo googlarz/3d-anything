@@ -158,7 +158,7 @@ body:is(:fullscreen,.focus) #leave{display:flex}
   <button id="tour" aria-pressed="false">Play all scenes</button>
   <button id="clear" hidden>Remove model</button>
 </section>
-<footer><span id="hint" role="status">Move your pointer or drag to explore. Scroll to move closer.</span><span>v0.3.35</span></footer>
+<footer><span id="hint" role="status">Move your pointer or drag to explore. Scroll to move closer.</span><span>v0.3.36</span></footer>
 </main><script>(()=>{const modules={"./viewers.js":function(exports,require){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -1171,6 +1171,7 @@ class Motion {
     responsive = false;
     period = 1000 / 30;
     sampleInterval = 0;
+    deliveryMs = 0;
     delay = 0;
     coast;
     shake = { x: 0, y: 0 };
@@ -1211,7 +1212,7 @@ class Motion {
         this.shake = { x: 0, y: 0 };
         this.period = 1000 / 30;
         this.sampleInterval = 0;
-        this.delay = 0;
+        this.deliveryMs = this.delay = 0;
         this.speed = { x: 0, y: 0 };
         this.glide = undefined;
         this.candidate = this.lastRaw = this.priorRaw = undefined;
@@ -1325,6 +1326,7 @@ class Motion {
             // Require sustained delay. Drop compensation immediately on recovery,
             // invalid clocks or faster delivery so a single late frame cannot steer.
             const latency = arrivalMs - nowMs;
+            this.deliveryMs = latency >= 0 && latency <= 220 ? latency : 0;
             this.delay = gap > 90 || nowMs < this.recovery || !(latency >= 0 && latency <= 220)
                 ? 0 : Math.min(latency, mix(this.delay, Math.min(80, latency), .2));
             // At 4–6 Hz a normal frame can be >160 ms apart. Allow a larger
@@ -1444,8 +1446,23 @@ class Motion {
         // Advance a fraction of a capture interval on prompt, regular feeds.
         // Fade out at slow rates or when transport compensation takes over.
         const ahead = this.responsive ? clamp((43 - this.period) / 10, 0, 1) * clamp(this.period * .30 - 1, 4, 9) * clamp(1 - this.delay / 30, 0, 1) : 0;
-        const lead = Math.min(38 + ahead * .6 + extra + Math.min(6, compensation * .12) * clamp((50 - this.period) / 15, 0, 1), elapsed + 9 + ahead + boost * clamp((38 - elapsed) / 12, 0, 1))
+        const transport = Math.min(6, compensation * .12) * clamp((50 - this.period) / 15, 0, 1);
+        let lead = Math.min(38 + ahead * .6 + extra + transport, elapsed + 9 + ahead + boost * clamp((38 - elapsed) / 12, 0, 1))
             * clamp((120 - age) / (72 - extra), 0, 1);
+        // Delayed frames can arrive already at the lead cap. Holding that
+        // value until the next sample turns smooth travel into a staircase.
+        // Spread displacement over one expected interval from actual delivery.
+        // Keep prompt feeds, high rates and expired predictions unchanged.
+        const blend = clamp((this.period - 18) / 15, 0, 1) * clamp((compensation - 18) / 20, 0, 1)
+            * clamp((160 - this.deliveryMs) / 40, 0, 1);
+        if (blend > 0) {
+            const sinceDelivery = Math.max(0, elapsed - this.deliveryMs);
+            const phase = Math.min(sinceDelivery, this.period);
+            const midpoint = this.period / 2 - 1000 / 120;
+            const travel = (.44 + .46 * extra / 14) * (phase - midpoint);
+            const ramp = 38 + extra * .65 + transport + travel;
+            lead = mix(lead, ramp * clamp((100 - sinceDelivery) / 35, 0, 1), blend);
+        }
         const factor = Math.min(1, Math.hypot(this.speed.x, this.speed.y) / .00005);
         p.x += clamp(this.speed.x * lead * factor, -.0285, .0285);
         p.y += clamp(this.speed.y * lead * factor, -.0285, .0285);

@@ -425,3 +425,46 @@ test('late detector validation follows the capture position through lateral trav
     }
   }
 });
+
+import {Motion,DisplayMotion} from '../dist/motion.js';
+
+test('solo motion retains the target and bounds display steps through natural turns',()=>{
+  let tracked=0,total=0,maxStep=0,square=0,steps=0;
+  for(const hz of [15,30,60])for(const latency of [0,70,130,195])for(const frequency of [.35,.58]){
+    const lock=new FaceLock(),motion=new Motion(9/16,true),display=new DisplayMotion();
+    const box={x:.5,y:.5+1/90,size:.16};
+    for(const t of [0,50])lock.observe([box],t,portrait());
+    let pending,last=0,delta=0,low=0,high=0;
+    for(let i=0;i<60*7;i++){
+      const t=100+i*1000/60;
+      if(i%(60/hz)===0){
+        const dx=16*Math.sin(Math.max(0,t-1100)/1000*frequency*2*Math.PI);
+        const gray=portrait(dx);
+        if(pending&&t-pending.t>=latency){
+          lock.observe([pending.box],pending.t,pending.gray);
+          pending=undefined;
+        }
+        const sample=lock.read(gray,t);
+        if(sample&&Math.abs(sample.x*160-80-dx)<1)tracked++;
+        total++;
+        motion.push(sample&&{...sample,span:.115},t,t+45);
+        if(i%20===0&&!pending){
+          lock.startScan(t);
+          pending={t,box:{...box,x:.5+dx/160},gray};
+        }
+      }
+      const x=display.step(motion.read(t+45),t+45,1.15).x*1000;
+      if(i>60){
+        low=Math.min(low,x);high=Math.max(high,x);
+        maxStep=Math.max(maxStep,Math.abs(x-last));
+        square+=(x-last-delta)**2;
+        steps++;
+      }
+      delta=x-last;last=x;
+    }
+    assert.ok(high-low>95,'must keep lateral range');
+  }
+  assert.equal(tracked,total);
+  assert.ok(maxStep<5);
+  assert.ok(Math.sqrt(square/steps)<.21);
+});

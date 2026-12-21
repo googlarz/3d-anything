@@ -1,3 +1,9 @@
+# 3D Anything 0.3.36
+
+- Smooth ordinary solo travel between delayed camera frames. Use the actual delivery time to spread movement across the expected capture interval while keeping the displacement cap.
+- Add a 5,880-sample solo regression with lateral turns at two speeds, three capture rates and four detector delays. Check target retention, range, peak step and frame-to-frame changes in velocity.
+- Synthetic 15 Hz input with 80 ms delivery delay showed lower roughness with 5 ms more fitted lag. Physical camera behavior remains unverified.
+
 # 3D Anything 0.3.35
 
 - Compare delayed detector results with the selected patch at capture time, so continuous lateral travel does not invalidate a good lock. Discard the saved geometry after a missed match or a new selection.

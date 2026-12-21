@@ -745,3 +745,10 @@ test('one-pixel stationary jitter stays bounded across capture rates and release
     assert.ok(m.read(12050).x>.018);
   }
 });
+
+test('delayed 15 Hz video keeps advancing between samples on a 60 Hz display',()=>{
+  for(const delay of [40,80,120]){
+    const r=run(true,15,.6,.0007,1.15,delay,true);
+    assert.ok(r.roughnessMM<.55&&r.rmseMM<1.95&&r.lagMs<=delay+31,JSON.stringify(r));
+  }
+});
