@@ -105,7 +105,9 @@ test('offline HTML starts camera, locks on, bridges loss and reacquires in the s
     assert.equal(element('status').textContent,'Tracking live');
     assert.ok(pose[0]>.025);
     assert.ok(runs>5&&runs<70);
+    const beforeCover=runs;
     for(let i=0;i<103;i++)step(null);
+    assert.equal(runs,beforeCover,'covered frames should not start face scans');
     assert.match(element('hint').textContent,/Manual target/);
     for(let i=0;i<30;i++)step(128);
     assert.doesNotMatch(element('hint').textContent,/Manual target/);

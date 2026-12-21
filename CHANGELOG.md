@@ -1,3 +1,9 @@
+# 3D Anything 0.3.29
+
+- Avoid a second canvas read and detector work when the entire local tracking image has insufficient contrast for a match.
+- Discard stale confirmation across a blank frame. Start a fresh scan on the first usable frame once the previous worker job drains.
+- Keep capture deadlines, manual selection and crowd protection active. Tests use synthetic frames and do not establish physical camera latency.
+
 # 3D Anything 0.3.28
 
 - Keep manual target selection in Auto and Face lock while waiting for the viewer. An unrelated face outside the chosen region no longer takes over after three seconds. Press R to reset.

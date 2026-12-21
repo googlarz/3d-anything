@@ -378,6 +378,27 @@ export function cameraReader(emit:(value:Sample|null)=>void,notify:(message:stri
       coarse.drawImage(video,0,0,160,90);
       const data=coarse.getImageData(0,0,160,90).data;
       for(let i=0;i<gray.length;i++)raw[i]=(data[4*i]+2*data[4*i+1]+data[4*i+2])/4;
+      // The normalized blur cannot increase the input range. Below six
+      // levels neither shadow gain nor the patch variance gate can pass.
+      // Exit on the first edge so ordinary frames pay only a short check.
+      let lo=255,hi=0;
+      for(let i=0;i<raw.length && hi-lo<6;i++){
+        lo=Math.min(lo,raw[i]);hi=Math.max(hi,raw[i]);
+      }
+      if(hi-lo<6){
+        // Keep capture deadlines running and invalidate stale confirmation
+        // frames without drawing the larger canvas or dispatching a scan.
+        lock.read(raw,frameTime);
+        if(lock.quality===null){
+          lock.observe([],frameTime);
+          if(busy){
+            retired=true;
+            snapshot.fill(0);
+          }else capturedAt=-Infinity;
+        }
+        emit(null);
+        return;
+      }
       liftShadows(denoise(raw,160,90,gray));
       const sample=lock.read(gray,frameTime);
       // The current frame can expire a locked template during read().

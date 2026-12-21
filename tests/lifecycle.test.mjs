@@ -705,3 +705,40 @@ for(const outcome of ['stall','return','expiry'])test('live crossing stays ambig
     assert.equal(r.state.status,'tracking');
   }
 });
+
+test('uniform video avoids detector work and resumes immediately on texture',async t=>{
+  const r=await playerRig(t);
+  r.cover(true);
+  let scans=0;
+  for(let i=0;i<60;i++){
+    r.frame(100);
+    if(r.jobs.length){scans++;r.jobs.shift()()}
+  }
+  assert.equal(scans,0);
+  assert.equal(r.state.status,'searching');
+  r.cover(false);
+  r.frame(33);r.jobs.shift()();
+  r.frame(33);r.jobs.shift()();
+  r.frame(33);
+  assert.equal(r.state.status,'tracking');
+  assert.equal(r.workers.length,1);
+});
+
+for(const late of [false,true])test('blank interrupts confirmation and allows immediate fresh scan, late='+late,async t=>{
+  const r=await playerRig(t);
+  r.frame(16);
+  const old=r.jobs.shift();
+  if(!late)old();
+  r.cover(true);
+  r.frame(16);
+  if(late)old();
+  r.cover(false);
+  r.frame(16);
+  assert.equal(r.jobs.length,1);
+  r.jobs.shift()();
+  r.frame(33);
+  assert.equal(r.samples.at(-1),null);
+  r.jobs.shift()();
+  r.frame(33);
+  assert.equal(r.state.status,'tracking');
+});
