@@ -179,7 +179,7 @@ test('Neon Standoff has depth and reuses its mesh across projection changes',()=
 
 test('gallery meshes stay finite, deterministic and within the static buffer budget',()=>{
   let bytes=0;
-  for(let i=0;i<6;i++){
+  for(let i=0;i<7;i++){
     const a=gallery(i);
     assert.deepEqual(a,gallery(i));
     assert.equal(a.length%18,0);
@@ -232,8 +232,8 @@ test('gallery lighting is isolated from SDK and imported meshes across context l
   assert.ok(!sdk.calls.sources.some(source=>source.includes('vec3 material')));
   const {draw,canvas,calls}=setup(standoff,gallery,lighting);
   draw.setModel(new Float32Array(18));
-  for(const index of [6,0,1,2,3,4,5])draw(index,eye);
-  assert.deepEqual(calls.looks,[6,1,2,3,4,5,0]);
+  for(const index of [6,0,1,2,3,4,7,5])draw(index,eye);
+  assert.deepEqual(calls.looks,[6,1,2,3,4,5,7,0]);
   canvas.dispatchEvent(new Event('webglcontextlost'));
   canvas.dispatchEvent(new Event('webglcontextrestored'));
   draw(6,eye);
@@ -241,14 +241,27 @@ test('gallery lighting is isolated from SDK and imported meshes across context l
   assert.equal(calls.sources.filter(source=>source.includes('vec3 material')).length,2);
 });
 
-test('all six Three.js sets upload once and stay in a single draw per moving frame',()=>{
+test('all seven Three.js sets upload once and stay in a single draw per moving frame',()=>{
   const {draw,calls}=setup(standoff,gallery,lighting);
-  for(const index of [6,0,1,2,3,4]){
+  for(const index of [6,0,1,2,3,4,7]){
     draw(index,eye,0,0,true);
     draw(index,eye,1,0,true);
     draw(index,{...eye,x:-.10},2,0,true);
   }
-  assert.equal(calls.uploads.length,6);
-  assert.equal(calls.draws.length,12);
-  for(let i=0;i<6;i++)assert.equal(calls.draws[2*i].buffer,calls.draws[2*i+1].buffer);
+  assert.equal(calls.uploads.length,7);
+  assert.equal(calls.draws.length,14);
+  for(let i=0;i<7;i++)assert.equal(calls.draws[2*i].buffer,calls.draws[2*i+1].buffer);
+});
+
+test('Ronin blade projects in front of the mask and shifts against the distant skyline',()=>{
+  const data=gallery(6);
+  let nearest=-Infinity,far=Infinity;
+  for(let i=2;i<data.length;i+=6){
+    nearest=Math.max(nearest,data[i]);
+    far=Math.min(far,data[i]);
+  }
+  assert.ok(nearest>.22&&nearest<.24);
+  assert.ok(far< -1.5);
+  const x=(eyeX,z)=>-eyeX*z/(.6-z);
+  assert.ok(x(.1,nearest)<-.05 && x(.1,far)>.05);
 });

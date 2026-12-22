@@ -18,7 +18,7 @@ const showPreview=el('showPreview') as HTMLInputElement;
 const preview=el('preview'),guide=el('guide'),details=el('details'),error=el('error');
 const file=el('file') as HTMLInputElement;
 const offlineMessage='Move your pointer or drag to explore. Start camera for offline face tracking.';
-const scenes=['Neon Standoff','Event Horizon','Duskmaw','Turbo Sunset','Electric Abyss','Spirit Gates','My model'];
+const scenes=['Neon Standoff','Event Horizon','Duskmaw','Turbo Sunset','Electric Abyss','Spirit Gates','Crimson Ronin','My model'];
 const hold=el('hold'),responsive=el('responsive') as HTMLInputElement;
 const reducedMotion=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
 let entered=0,dive=0;
@@ -207,18 +207,18 @@ function autoplay(value:boolean){
   if(!session)tag(value?'Automatic motion':'Pointer control');
 }
 function select(i:number,manual=true){
-  if(i<0||i>=(modelLoaded?7:6))return;
+  if(i<0||i>=(modelLoaded?8:7))return;
   if(manual)setTour(false);
   index=i;entered=performance.now();dive=0;
   choices.forEach((b,j)=>b.setAttribute('aria-pressed',String(i===j)));
   choices[i].scrollIntoView?.({behavior:'instant',block:'nearest',inline:'nearest'});
   el('name').textContent=scenes[i];
-  el('number').textContent='0'+(i+1)+' / 0'+(modelLoaded?7:6);
-  canvas.style.cursor=i===6?'grab':'crosshair';
-  if(!session)hint.textContent=i===6?'Drag to rotate. Scroll to zoom. The file stays on this device.':offlineMessage;
+  el('number').textContent='0'+(i+1)+' / 0'+(modelLoaded?8:7);
+  canvas.style.cursor=i===7?'grab':'crosshair';
+  if(!session)hint.textContent=i===7?'Drag to rotate. Scroll to zoom. The file stays on this device.':offlineMessage;
 }
 function advance(amount:number,manual=true){
-  const n=modelLoaded?7:6;
+  const n=modelLoaded?8:7;
   select((index+amount+n)%n,manual);
 }
 choices.forEach((b,i)=>b.onclick=()=>select(i));
@@ -263,14 +263,14 @@ depth.onchange=()=>{
 };
 el('reset').onclick=()=>recenter();
 canvas.onpointerdown=e=>{
-  if(index!==6||e.button!==0)return;
+  if(index!==7||e.button!==0)return;
   drag={x:e.clientX,y:e.clientY,id:e.pointerId};
   canvas.setPointerCapture(e.pointerId);
   canvas.style.cursor='grabbing';
 };
-canvas.onlostpointercapture=()=>{drag=undefined;canvas.style.cursor=index===6?'grab':'crosshair'};
+canvas.onlostpointercapture=()=>{drag=undefined;canvas.style.cursor=index===7?'grab':'crosshair'};
 canvas.onpointermove=e=>{
-  if(index===6&&drag&&drag.id===e.pointerId){
+  if(index===7&&drag&&drag.id===e.pointerId){
     rotation.x+=(e.clientX-drag.x)*.012;
     rotation.y+=(e.clientY-drag.y)*.012;
     drag.x=e.clientX;drag.y=e.clientY;
@@ -284,7 +284,7 @@ canvas.onpointermove=e=>{
 };
 canvas.onwheel=e=>{
   if(e.ctrlKey)return;
-  if(index===6){
+  if(index===7){
     e.preventDefault();
     rotation.scale=Math.min(1.45,Math.max(.25,rotation.scale*Math.exp(-e.deltaY*.001)));
     return;
@@ -316,7 +316,7 @@ window.addEventListener('keydown',e=>{
   if(e.altKey||e.ctrlKey||e.metaKey||e.repeat)return;
   if(e.key==='Escape'){error.hidden=true;document.body.classList.remove('focus');return}
   if((e.target as HTMLElement)?.matches?.('input,select,textarea,[contenteditable]'))return;
-  if(/^[1-7]$/.test(e.key))select(Number(e.key)-1);
+  if(/^[1-8]$/.test(e.key))select(Number(e.key)-1);
   else if(e.key==='ArrowRight')advance(1);
   else if(e.key==='ArrowLeft')advance(-1);
   else if(e.key.toLowerCase()==='r')recenter(e.shiftKey);
@@ -341,8 +341,8 @@ async function openModel(input:File){
     modelLoaded=true;
     rotation={x:0,y:0,scale:1};
     el('custom').hidden=el('clear').hidden=false;
-    scenes[6]=input.name.replace(/\.glb$/i,'')||'My model';
-    select(6);
+    scenes[7]=input.name.replace(/\.glb$/i,'')||'My model';
+    select(7);
     hint.textContent=model.triangles.toLocaleString()+' triangles · Drag to rotate, scroll to zoom.'+
       (model.simplified?' Static preview without textures or animation.':'');
   }catch(e){if(ticket===upload)showError(e instanceof Error?e.message:'Unable to open model.')}
@@ -357,7 +357,7 @@ el('clear').onclick=()=>{
   upload++;modelLoaded=false;
   el('custom').hidden=el('clear').hidden=true;
   draw?.setModel(null);
-  select(index===6?0:index);
+  select(index===7?0:index);
 };
 window.addEventListener('dragover',e=>{
   if(!e.dataTransfer?.types.includes('Files'))return;
@@ -505,9 +505,9 @@ function frame(time:number){
   const goal={x:target.x*k,y:target.y*k,z:Math.max(.32,.6+(target.z-.6)*k)};
   const pose=held?lastPose:display.step(goal,time,session?Number(smoothing.value)||1:.72);
   lastPose=pose;
-  if(index===6)draw.orient(rotation.x,rotation.y,rotation.scale);
+  if(index===7)draw.orient(rotation.x,rotation.y,rotation.scale);
   if(!held)dive=index===2&&!reducedMotion?.matches?diveOffset(time-entered):0;
-  draw(index===0?6:index-1,galleryEye(index-1,pose),time,session?cpuMs:0,true,dive);
+  draw(index===0?6:index===6?7:index-1,galleryEye(index-1,pose),time,session?cpuMs:0,true,dive);
   if(held)tag('View held · camera on','wait');
   else if(session&&tracking.status==='ambiguous')tag('Select your face or press R','wait');
   else if(session&&everDetected){

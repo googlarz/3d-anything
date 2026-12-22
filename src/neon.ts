@@ -42,8 +42,9 @@ export function gallery(index:number){
   }
   function ring(x:number,y:number,z:number,r:number,hole:number,c:Color,edge=c){
     const p=(t:number,d:number):Point=>[x+d*cos(t),y+d*sin(t),z];
-    for(let i=0;i<64;i++){
-      const a=i*PI/32,b=(i+1)*PI/32;
+    const steps=r<=13?24:64;
+    for(let i=0;i<steps;i++){
+      const a=i*tau/steps,b=(i+1)*tau/steps;
       quad(p(a,hole),p(b,hole),p(b,r),p(a,r),c,c,edge,edge);
     }
   }
@@ -109,11 +110,11 @@ export function gallery(index:number){
       const c=tint(sun,0xff7629,Math.min(1,i/29));
       const lit=tint(c,black,Math.min(.98,.35*rand()+i/130));
       const p=(a:number,d:number):Point=>[d*cos(a),d*sin(a)*.12+d*cos(a)*.16,-335+d*sin(a)];
-      for(let j=0;j<80;j++){
-        const a=tau*j/80,b=tau*(j+1)/80;
+      for(let j=0;j<72;j++){
+        const a=tau*j/72,b=tau*(j+1)/72;
         const col=tint(lit,sun,rand()*.09+.18*(1+cos(a))**2*Math.exp(-i/24));
         quad(p(a,r),p(b,r),p(b,r+3),p(a,r+3),col);
-        if(i<42&&j<40){
+        if(i<42&&j<36){
           const q=(t:number,d:number):Point=>[d*cos(t),d*(1-i*.006)*sin(t)+d*cos(t)*.16,-340-i];
           quad(q(a,r),q(b,r),q(b,r+4),q(a,r+4),lit);
         }
@@ -364,6 +365,108 @@ export function gallery(index:number){
     for(let i=0;i<730;i++){
       const x=rand()*830-415,y=rand()*380-190,z=rand()*940-700;
       line([x,y,z],[x+rand()*7+.5,y+rand()*6-3,z],1+rand()*3,pink,sun);
+    }
+  }else if(index===6){
+    // Vermilion dusk behind a mountain pass.
+    const lacquer=0x740f21,scarlet=0xe52c22,brass=0xe49e42,shadow=0x070b16;
+    const silk=[0x30485a,0x598294,0x1d2634,0x461e2b,0x881b22,shadow,ink,black];
+    const plates=[0x194358,0x447084,0x151825,0x331627,0x9e2522,ink,black,black];
+    rect(-2400,-1350,-1900,4800,2700,0xffcb88,0x103554);
+    ring(210,108,-1560,395,0,0xff3021,0xff9a53);
+    for(let j=0;j<4;j++){
+      const h=(x:number)=>-88-j*22+Math.abs(x)*.24+66*sin(x*.009+j*2)+18*sin(x*.043+j);
+      const z=-1450+j*222;
+      for(let x=-1600;x<1600;x+=16){
+        const c=tint(0x5c737d,0x102637,j/3);
+        quad([x,-650,z],[x+16,-650,z],[x+16,h(x+16),z],[x,h(x),z],ink,ink,c,c);
+      }
+    }
+    for(const s of [-1,1]){
+      const x=s*346,z=s<0?-474:-640;
+      rect(x-32,-560,z,64,681,shadow);
+      for(let j=0;j<5;j++){
+        const y=-52+j*46,w=81-j*7;
+        for(const a of [-1,1]){
+          quad([x,y+25,z+2],[x+a*w,y+9,z+2],[x+a*(w-13),y,z+3],[x,y-3,z+3],ink,shadow,shadow,black);
+          line([x,y-3,z+4],[x+a*w,y+8,z+4],2,brass,shadow);
+        }
+        for(let k=-2;k<=2;k++)rect(x+k*10-3,y-17,z+1,6,9,scarlet,brass);
+      }
+      line([x,120,z],[x,182,z],3,shadow);
+    }
+    // Cuirass, layered shoulder guards and silk lacing.
+    shell([[-27,-209,-87,102,62],[-30,-63,-69,104,61],[-33,0,-74,76,45],[-35,18,-77,28,30]],silk);
+    for(const s of [-1,1]){
+      for(let j=0;j<7;j++){
+        const y=-22-16*j,x=-32+s*(91+j*3);
+        const a:Point=[x-s*29,y+11,4+j],b:Point=[x+s*25,y,1+j];
+        quad(a,b,[b[0]+s*4,y-15,4+j],[a[0],y-4,9+j],lacquer,scarlet,shadow,black);
+        line(a,b,2.4,brass,0xffdc83);
+        for(let k=-1;k<=1;k++)line([x+k*12,y,12+j],[x+k*12+s*2,y-9,13+j],2.2,black,brass);
+      }
+      for(let j=0;j<7;j++){
+        const y=-31-j*15;
+        line([-34,y,14],[-34+s*60,y+14,11],11,ink,lacquer);
+        line([-34,y+6,15],[-34+s*60,y+20,12],1.2,brass,scarlet);
+      }
+    }
+    // Kabuto helmet, crescent crest and a ridged menpo mask.
+    shell([[-34,2,-40,24,21],[-34,24,-43,37,35],[-34,63,-46,45,43],[-34,85,-50,35,34],[-34,96,-50,12,15]],plates);
+    for(const s of [-1,1]){
+      for(let j=0;j<5;j++){
+        const x=-34+s*(46+j*3),y=51-j*14;
+        line([x-s*10,y+6,-7],[x+s*13,y-2,-30],13,lacquer,black);
+        line([x-s*10,y+11,-6],[x+s*13,y+3,-29],2,brass,scarlet);
+      }
+      const arc=(t:number,d:number):Point=>[-34+s*(69*sin(t*1.38)-d*t*(1-t)*19),67+53*t*t+18*d*(1-t),12-25*t*t];
+      for(let j=0;j<22;j++){
+        const a=j/22,b=(j+1)/22;
+        quad(arc(a,0),arc(b,0),arc(b,1),arc(a,1),0x8c4a18,0x8c4a18,sun,sun);
+      }
+      quad([-34,72,17],[-34+s*63,62,-8],[-34+s*43,55,-5],[-34,56,19],ink,brass,shadow,black);
+      line([-34,57,20],[-34+s*53,58,0],2.3,brass,sun);
+      quad([-34,54,12],[-34+s*38,54,0],[-34+s*32,29,1],[-34,26,17],shadow,black,ink,shadow);
+      line([-34+s*7,42,19],[-34+s*29,48,8],3.4,0xffba39,red);
+      quad([-34,38,22],[-34+s*35,40,9],[-34+s*23,10,7],[-34,-3,14],scarlet,lacquer,shadow,ink);
+      line([-34+s*5,25,24],[-34+s*26,30,16],3,black,brass);
+      for(let j=0;j<4;j++)line([-34+s*(3+4*j),15+j,21],[-34+s*(3+4*j),11+j,22],2,brass,sun);
+      line([-34+s*18,16,20],[-34+s*20,24,21],2.6,brass,sun);
+    }
+    ring(-34,69,21,10,0,brass,shadow);ring(-34,69,22,6,0,sun,brass);
+    for(let i=0;i<5;i++){
+      const y=-86+i*12;
+      for(const s of [-1,1]){
+        line([-34+s*9,y,23],[-34+s*18,y+6,23],2,brass,lacquer);
+        line([-34+s*9,y+6,23],[-34+s*18,y,23],2,brass,lacquer);
+      }
+    }
+    // Two hands grip the wrapped hilt, with a circular guard beyond the fingers.
+    shell([[-114,-95,-27,34,32],[-87,-99,12,28,25],[-15,-72,50,24,19]],silk,true);
+    shell([[69,-81,-36,31,34],[59,-84,26,28,27],[21,-51,76,21,19]],plates,true);
+    line([-41,-93,27],[25,-41,101],14,black,lacquer);
+    for(let j=0;j<2;j++)for(let k=0;k<4;k++){
+      const x=-23+j*31+k*4,y=-78+j*24+k*3,z=48+j*30+k*4;
+      shell([[x,y,z,9,8],[x-3,y+1,z+9,8,7],[x-4,y,z+13,6,5]],plates,true);
+      line([x-9,y+3,z+14],[x+1,y-2,z+14],1.4,brass,shadow);
+    }
+    ring(24,-40,110,24,0,shadow,0x613418);
+    ring(24,-40,111,24,21,0x986127,sun);
+    ring(24,-40,112,13,9,brass,shadow);
+    // A hollow-ground blade with distinct spine, bevel and foreshortened tip.
+    const edge=(t:number,w:number):Point=>{
+      const r=t>.79?(1-t)/.21:1;
+      return [24+34*t+w*8*r,-40+52*t+6*t*t-w*3*r,113+111*t+(1-Math.abs(w))*4*r];
+    };
+    for(let i=0;i<32;i++){
+      const a=i/32,b=(i+1)/32;
+      quad(edge(a,-1),edge(b,-1),edge(b,0),edge(a,0),0x385578,0x385578,ice,ice);
+      quad(edge(a,0),edge(b,0),edge(b,1),edge(a,1),steel,steel,shadow,shadow);
+      line(edge(a,-1),edge(b,-1),1.2,ice,sun);
+    }
+    for(let i=0;i<560;i++){
+      const x=rand()*850-425,y=rand()*420-210,z=rand()*700-520;
+      if(Math.abs(x)<103&&z>0)continue;
+      line([x,y,z],[x+rand()*7+.2,y+rand()*5,z],rand()*2.2+.3,scarlet,rand()>.5?brass:sun);
     }
   }else{
     // Distant skyline and luminous eclipse.
@@ -644,6 +747,18 @@ vec3 material(vec3 c){
       c+=vec3(.41,.84,1.)*edge*edge*.59;
       c+=vec3(.87,.98,1.)*.58*pow(max(0.,dot(r,vec3(-.55,.65,.52))),16.);
     }
+  }else if(look==7){
+    c=mix(c,vec3(.39,.46,.49),fog*.39);
+    if(p.z>-.12){
+      c*=.84+.19*grain;
+      c+=vec3(.18,.39,.45)*edge*edge;
+      float gold=exp(-19.*abs(r.x+.46*r.y-.5));
+      c+=vec3(.55,.28,.09)*gold;
+      if(p.z>.112){
+        float flash=exp(-abs(p.z-.187-v.x*.15)*140.);
+        c+=vec3(.64,.88,1.)*flash;
+      }
+    }
   }else{
     if(p.z>-.12){
       vec3 dome=(p-vec3(-.036,.058,-.035))/vec3(.041,.043,.040);
@@ -671,7 +786,12 @@ vec3 material(vec3 c){
   // Evaluate the visible glow in the emitter's plane. This keeps it aligned
   // with the off-axis camera without a framebuffer blur or extra render pass.
   vec2 slope=v.xy/max(v.z,.01);
-  if(look==6){
+  if(look==7){
+    vec2 blade=eye.xy+slope*(.224-eye.z)-vec2(.058,.018);
+    c+=vec3(.56,.85,1.)*(falloff(blade*185.)+.56*falloff(blade*vec2(23.,810.)));
+    vec2 eyes=eye.xy+slope*(.016-eye.z)-vec2(-.034,.045);
+    c+=vec3(1.,.17,.02)*.57*falloff(vec2(abs(eyes.x)-.017,eyes.y)*vec2(92.,245.));
+  }else if(look==6){
     vec2 visor=eye.xy+slope*(.018-eye.z)-vec2(-.036,.054);
     visor.y-=.20*abs(visor.x);
     float beam=falloff(visor*vec2(23.,520.));

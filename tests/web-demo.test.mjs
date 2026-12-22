@@ -24,7 +24,7 @@ test('offline HTML starts camera, locks on, bridges loss and reacquires in the s
     requestVideoFrameCallback(cb){frame=cb;return 1},
     cancelVideoFrameCallback(){frame=null},
   };
-  const nav=Array.from({length:7},(_,i)=>element('scene'+i));
+  const nav=Array.from({length:8},(_,i)=>element('scene'+i));
   const document={
     hidden:false,body:element('body'),
     getElementById:element,querySelector:s=>s==='script[src]'?null:element(s),

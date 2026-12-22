@@ -1,3 +1,9 @@
+# 3D Anything 0.3.45
+
+- Add Crimson Ronin on key 7. A samurai holds a foreshortened blade in front of layered armor, with a mountain pass and pagodas behind.
+- Keep the first six shortcuts and SDK IDs stable, move the imported model shortcut to 8, and keep the seven gallery meshes under 8 MiB.
+- Physical camera behavior and hardware frame rates remain unverified.
+
 # 3D Anything 0.3.44
 
 - Build new details in all six gallery scenes with Three.js, including an orbital survey craft, jointed talons, visor optics and curved lighting strips. Batch the geometry into the existing off-axis WebGL renderer.

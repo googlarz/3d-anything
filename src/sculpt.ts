@@ -105,6 +105,15 @@ export function sculpt(index:number,out:number[]){
         for(let k=0;k<4;k++)box([s*111,4-k*1.5,z],[3,3,3],0xe73c26);
       }
     }
+  }else if(index===6){
+    rim([24,-40,112],23,1.2,amber);
+    for(const s of [-1,1]){
+      cable([[-34+s*34,42,4],[-34+s*46,6,15],[-34+s*24,-22,27],[-34,-29,30]],2.5,rose);
+      for(let j=0;j<5;j++){
+        const a=j*PI/5;
+        box([24+s*17*cos(a),-40+s*17*sin(a),113],[2,4,2],amber).rotation.z=a;
+      }
+    }
   }else{
     // Segmented collar, braided cooling lines and concentric visor hardware.
     for(const s of [-1,1]){

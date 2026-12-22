@@ -32,7 +32,7 @@ await build({entryPoints:['dist/app.js'],bundle:true,format:'iife',target:'es202
 const js=read('dist/gallery.js');
 writeFileSync('dist/3d-anything.min.js',link(shared,'load("./element.js").defineThreeDAnything()'));
 writeFileSync('3D-Anything.html',read('public/index.html')
-  .replace(/src="\/(thumb[0-5]\.jpg)"/g,(_,name)=>'src="data:image/jpeg;base64,'+readFileSync('public/'+name).toString('base64')+'"')
+  .replace(/src="\/(thumb[0-6]\.jpg)"/g,(_,name)=>'src="data:image/jpeg;base64,'+readFileSync('public/'+name).toString('base64')+'"')
   .replace('<link rel="stylesheet" href="/style.css">',()=>'<style>'+read('public/style.css')+'</style>')
   .replace('<script type="module" src="/dist/gallery.js"></script>',()=>'<script>'+js.replaceAll('</script','<\\/script')+'</script>'));
 

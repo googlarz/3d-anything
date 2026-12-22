@@ -41,13 +41,13 @@ test('standalone app starts, switches scenes and closes native capture with mock
   const draws=[],messages=[],elements={};
   const gl=new Proxy({drawArrays:(_,__,n)=>draws.push(n)},{get:(obj,key)=>obj[key]??(()=>true)});
   const element=id=>elements[id]??={style:{},classList:{add(){},remove(){},toggle(){}},parentElement:{dataset:{}},clientWidth:960,clientHeight:540,remove(){},setAttribute(){},addEventListener(){},getContext:()=>gl,value:id==='provider'?'mac':'1'};
-  const choices=[0,1,2,3,4,5].map(element);
+  const choices=[0,1,2,3,4,5,6].map(element);
   const document={getElementById:element,querySelector:element,querySelectorAll:()=>choices,addEventListener(){}};
   const window={webkit:{messageHandlers:{vision:{postMessage:m=>messages.push(m)}}},addEventListener(){}};
   let frame;
   runInNewContext(js,{window,document,performance,setTimeout,clearTimeout,AbortController,devicePixelRatio:1,requestAnimationFrame:cb=>frame=cb});
   for(const b of choices){b.onclick();frame(performance.now())}
-  assert.equal(new Set(draws).size,6);
+  assert.equal(new Set(draws).size,7);
   const task=element('start').onclick();
   window.receiveVision(null);
   await element('start').onclick();
