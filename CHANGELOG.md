@@ -1,3 +1,10 @@
+# 3D Anything 0.3.44
+
+- Build new details in all six gallery scenes with Three.js, including an orbital survey craft, jointed talons, visor optics and curved lighting strips. Batch the geometry into the existing off-axis WebGL renderer.
+- Align light halos with the moving viewpoint and preserve highlight color. Keep the gallery self-contained and the script SDK free of Three.js.
+- Restore the missing Neon thumbnail on the local server.
+- Physical camera behavior and hardware frame rates remain unverified.
+
 # 3D Anything 0.3.43
 
 - Add view-dependent highlights, wet-road and lantern reflections, atmospheric lighting and surface detail across all six web demo scenes.

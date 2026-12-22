@@ -1,3 +1,4 @@
+import {sculpt} from './sculpt.js';
 // Neon Standoff. Authored in millimetres, lit in vertex colors, no textures.
 type Point=[number,number,number];
 type Color=number|Point;
@@ -526,6 +527,7 @@ export function gallery(index:number){
       line([x,y,z],[x+rand()*6,y+rand()*12,z],rand()*1.5,plum,rand()>.5?gold:ice);
     }
   }
+  sculpt(index,data);
   return new Float32Array(data);
 }
 
@@ -533,6 +535,7 @@ export function gallery(index:number){
 // surface detail stays attached during the dive and off-axis projection.
 export const lighting=`
 uniform int look;
+uniform float dive;
 uniform vec3 eye;
 in vec3 localPos;
 in vec3 worldPos;
@@ -665,7 +668,53 @@ vec3 material(vec3 c){
       c+=vec3(1.,.03,.12)*.27*falloff((p.xy-vec2(.021,.003))*82.);
     }else c=mix(c,vec3(.19,.12,.32),fog*.32);
   }
+  // Evaluate the visible glow in the emitter's plane. This keeps it aligned
+  // with the off-axis camera without a framebuffer blur or extra render pass.
+  vec2 slope=v.xy/max(v.z,.01);
+  if(look==6){
+    vec2 visor=eye.xy+slope*(.018-eye.z)-vec2(-.036,.054);
+    visor.y-=.20*abs(visor.x);
+    float beam=falloff(visor*vec2(23.,520.));
+    float aura=falloff(visor*vec2(26.,95.));
+    c+=vec3(.11,.72,1.)*(.62*beam+.29*aura);
+    vec2 light=eye.xy+slope*(-.15-eye.z)-vec2(.188,.014);
+    c+=vec3(1.,.04,.24)*.28*falloff(light*vec2(33.,8.));
+    if(p.z<-.4){
+      vec2 sky=p.xy*3.;
+      float clouds=noise(sky+noise(sky*2.7));
+      c*=.77+.34*clouds;
+    }
+  }else if(look==1){
+    vec2 disc=eye.xy+slope*(-.335-eye.z);
+    float arc=length(disc)-.146;
+    c+=vec3(1.,.53,.17)*(.32*falloff(vec2(arc*65.,0.))+.16*falloff(vec2((disc.y-.16*disc.x)*35.,disc.x*2.)));
+  }else if(look==2){
+    vec2 gaze=abs(eye.xy+slope*(.064+dive-eye.z))-vec2(.018,.014);
+    c+=vec3(1.,.32,.04)*.55*falloff(gaze*vec2(100.,490.));
+    if(p.z< -1.45){
+      float cloud=noise(p.xy*vec2(3.,11.)+noise(14.*p.xy));
+      c*=.68+.46*cloud;
+    }
+  }else if(look==3){
+    vec2 headlights=eye.xy+slope*(.097-eye.z);
+    headlights=vec2(abs(headlights.x)-.062,headlights.y+.037);
+    c+=vec3(.32,.68,1.)*(.54*falloff(headlights*vec2(33.,102.))+.53*falloff(headlights*vec2(12.,590.)));
+    vec2 street=eye.xy+slope*(.15-eye.z);
+    c+=vec3(1.,.52,.11)*.75*falloff((vec2(abs(street.x),street.y)-vec2(.178,.09))*87.);
+  }else if(look==4){
+    vec2 halo=eye.xy+slope*(.055-eye.z)-vec2(-.034,.016);
+    c+=vec3(.47,.12,.59)*.35*falloff(halo*vec2(12.,21.));
+  }else if(look==5){
+    vec2 lamps=eye.xy+slope*(.084-eye.z);
+    lamps=vec2(abs(lamps.x)-.111,lamps.y-.022);
+    c+=vec3(1.,.42,.09)*.59*falloff(lamps*55.);
+    vec2 horizon=eye.xy+slope*(-1.55-eye.z)-vec2(0.,.127);
+    c+=vec3(.87,.41,.13)*.38*falloff(horizon*2.8);
+  }
   c*=1.+grain*.075;
-  return mix(c,tint,smoothstep(.86,1.,bright)*.44);
+  // Soft shoulder preserves coloured highlights around bright emitters.
+  vec3 shoulder=max(c-.75,0.);
+  c=min(c,.75)+shoulder/(1.+shoulder*3.);
+  return mix(c,tint,smoothstep(.86,1.,bright)*.23);
 }
 `;

@@ -240,3 +240,15 @@ test('gallery lighting is isolated from SDK and imported meshes across context l
   assert.equal(calls.looks.at(-1),6);
   assert.equal(calls.sources.filter(source=>source.includes('vec3 material')).length,2);
 });
+
+test('all six Three.js sets upload once and stay in a single draw per moving frame',()=>{
+  const {draw,calls}=setup(standoff,gallery,lighting);
+  for(const index of [6,0,1,2,3,4]){
+    draw(index,eye,0,0,true);
+    draw(index,eye,1,0,true);
+    draw(index,{...eye,x:-.10},2,0,true);
+  }
+  assert.equal(calls.uploads.length,6);
+  assert.equal(calls.draws.length,12);
+  for(let i=0;i<6;i++)assert.equal(calls.draws[2*i].buffer,calls.draws[2*i+1].buffer);
+});

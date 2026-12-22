@@ -283,3 +283,10 @@ for(const mode of ['sdk','dom'])for(const pending of [true,false]){
     }finally{view.dispose()}
   });
 }
+
+test('Three.js gallery runs offline without adding Three.js to the script SDK',()=>{
+  const html=readFileSync('3D-Anything.html','utf8');
+  assert.match(html,/three\.js authors/);
+  assert.doesNotMatch(html,/<script[^>]+src=/i);
+  assert.doesNotMatch(readFileSync('dist/3d-anything.js','utf8'),/three\.js authors|TubeGeometry/);
+});

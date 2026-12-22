@@ -30,7 +30,7 @@ const server = createServer(async (req, res) => {
   }
   if (req.method !== 'GET') return fail(405);
   const file = path === '/' ? 'public/index.html' : path === '/style.css' ? 'public/style.css'
-    : /^\/thumb[0-4]\.jpg$/.test(path) ? 'public'+path
+    : /^\/thumb[0-5]\.jpg$/.test(path) ? 'public'+path
     : /^\/dist\/[a-z-]+\.js$/.test(path) ? path.slice(1) : null;
   if (!file) return fail(404);
   try {

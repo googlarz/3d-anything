@@ -1,6 +1,6 @@
-# 3D Anything 0.3.43
+# 3D Anything 0.3.44
 
-[Open live demo](https://googlarz.github.io/3d-anything/) · [Integration examples](INTEGRATIONS.md) · [Download standalone demo](https://github.com/googlarz/3d-anything/releases/download/v0.3.43/3D-Anything.html)
+[Open live demo](https://googlarz.github.io/3d-anything/) · [Integration examples](INTEGRATIONS.md) · [Download standalone demo](https://github.com/googlarz/3d-anything/releases/download/v0.3.44/3D-Anything.html)
 
 A single-viewer head-coupled perspective prototype. Move sideways to reveal surfaces behind an occluder. Objects on the physical screen plane stay fixed. Both eyes see the same image.
 
@@ -27,6 +27,8 @@ Pointer movement works immediately. For production, self-host the script from a 
 **Multiple viewers** — focus the preview, press a displayed number (left to right), then Enter. Numbers mark recent positions and can change. Arrows adjust the aim. A deliberate selection in Auto waits for another choice after the lock expires. R recenters a live viewer or restarts a lost search. Shift+R starts a fresh search even while tracking. Changing depth recalibrates without dropping the chosen viewer.
 
 **Hold view** — use H or Settings to freeze the perspective. Capture and tracking continue. Press H again to resume, or Stop camera to end capture. **Extra prediction** is optional for prompt 30–60 Hz input. It can reduce motion lag at the cost of slightly higher error on reversals.
+
+The offline gallery builds its three-dimensional details with Three.js. It batches them into one WebGL draw per scene, retaining the off-axis camera and adaptive resolution. The standalone script SDK does not bundle Three.js.
 
 **Explore** — move the pointer or drag on touchscreens. The web demo opens on Neon Standoff, a masked figure aiming a fictional pistol toward you in a neon city. Explore Event Horizon, Duskmaw, Turbo Sunset, Electric Abyss and Spirit Gates. Duskmaw lunges toward you once when selected. Press 3 to replay. The system reduced-motion setting skips the lunge. The SDK keeps its original scene numbers. Use 1–6 or the arrow keys to browse scenes, R to recenter and F for fullscreen. Open `examples/Aurora.glb` to try an imported model. Drag to rotate and scroll to zoom. See [embedding and model support](ELEMENT.md).
 
